@@ -433,7 +433,7 @@ async function runTool(name, input, req) {
             const shopId = await resolveShopId(admin, input.shop_name, req.user.shopId);
             const { rows } = await pool.query(
                 `SELECT p.name, p.quantity AS current,
-                        COALESCE(SUM(sm.qty_change) FILTER (WHERE sm.qty_change > 0), 0)::int AS total_added,
+                        COALESCE(SUM(sm.qty_change) FILTER (WHERE sm.type IN ('initial', 'restock') AND sm.qty_change > 0), 0)::int AS total_added,
                         COALESCE(-SUM(sm.qty_change) FILTER (WHERE sm.type = 'sale'), 0)::int AS total_sold
                  FROM products p
                  LEFT JOIN stock_movements sm ON sm.product_id = p.id
