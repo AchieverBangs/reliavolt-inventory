@@ -29,6 +29,7 @@ async function apiFetch(path, options = {}) {
     try {
         res = await fetch(API_BASE + path, { ...options, headers });
     } catch {
+        if (options.signal?.aborted) throw options.signal.reason;
         throw new Error('Cannot reach the server. Make sure the backend is running.');
     }
 
@@ -72,7 +73,7 @@ async function apiUpload(path, formData) {
 // ===== API METHODS =====
 const api = {
     get:    (path)       => apiFetch(path),
-    post:   (path, body) => apiFetch(path, { method: 'POST',   body: JSON.stringify(body) }),
+    post:   (path, body, options) => apiFetch(path, { ...options, method: 'POST', body: JSON.stringify(body) }),
     put:    (path, body) => apiFetch(path, { method: 'PUT',    body: JSON.stringify(body) }),
     patch:  (path, body) => apiFetch(path, { method: 'PATCH',  body: JSON.stringify(body) }),
     delete: (path)       => apiFetch(path, { method: 'DELETE' }),
