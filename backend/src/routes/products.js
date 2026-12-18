@@ -84,7 +84,7 @@ router.get('/stock-summary', verifyToken, async (req, res) => {
         let query = `
             SELECT p.id, p.name, p.category, p.icon, p.quantity AS current,
                    s.name AS shop_name,
-                   COALESCE(SUM(sm.qty_change) FILTER (WHERE sm.qty_change > 0), 0)::int AS total_added,
+                   COALESCE(SUM(sm.qty_change) FILTER (WHERE sm.type IN ('initial', 'restock') AND sm.qty_change > 0), 0)::int AS total_added,
                    COALESCE(-SUM(sm.qty_change) FILTER (WHERE sm.type = 'sale'), 0)::int AS total_sold
             FROM products p
             LEFT JOIN shops s ON s.id = p.shop_id
@@ -147,7 +147,11 @@ router.get('/:id/stock-history', verifyToken, async (req, res) => {
             [req.params.id]
         );
 
-        const totalAdded = movements.reduce((sum, m) => sum + (m.qty_change > 0 ? m.qty_change : 0), 0);
+        // Returning previously sold units restores the balance without receiving new stock.
+        const totalAdded = movements.reduce((sum, movement) => {
+            const received = movement.type === 'initial' || movement.type === 'restock';
+            return sum + (received && movement.qty_change > 0 ? movement.qty_change : 0);
+        }, 0);
         const totalSold  = movements.reduce((sum, m) => sum + (m.type === 'sale' ? -m.qty_change : 0), 0);
 
         res.json({ current: product.quantity, totalAdded, totalSold, movements });

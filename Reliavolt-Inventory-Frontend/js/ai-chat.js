@@ -112,15 +112,19 @@ async function sendAiChatMessage(e) {
     const input = document.getElementById('aiChatInput');
     const sendBtn = document.getElementById('aiChatSend');
     const question = input.value.trim();
-    if (!question) return;
+    if (!question || sendBtn.disabled) return;
 
     appendAiChatMessage(question, 'ai-chat-msg-user');
     input.value = '';
     sendBtn.disabled = true;
     const loadingEl = appendAiChatMessage('Thinking...', 'ai-chat-msg-loading');
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 55_000);
     try {
-        const { answer } = await api.post('/api/ai/ask', { question, history: _aiChatHistory });
+        const response = await api.post('/api/ai/ask', { question, history: _aiChatHistory }, { signal: controller.signal });
+        if (!response) return; // Session expired and the API client is redirecting to sign-in.
+        const { answer } = response;
         loadingEl.remove();
         appendAiChatMessage(answer, 'ai-chat-msg-bot');
         _aiChatHistory.push({ role: 'user', content: question });
@@ -129,9 +133,14 @@ async function sendAiChatMessage(e) {
 
         if (PDF_REQUEST_RE.test(question)) printAiChatMessage(answer);
     } catch (err) {
-        loadingEl.remove();
-        appendAiChatMessage(err.message || 'Something went wrong — try again.', 'ai-chat-msg-error');
+        if (!input.value) input.value = question;
+        const message = controller.signal.aborted
+            ? 'The AI assistant took too long to respond. Please try again.'
+            : err.message || 'Something went wrong — try again.';
+        appendAiChatMessage(message, 'ai-chat-msg-error');
     } finally {
+        clearTimeout(timeout);
+        loadingEl.remove();
         sendBtn.disabled = false;
         input.focus();
     }

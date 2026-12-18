@@ -361,55 +361,65 @@ function resetSaleForm(keepLastInvoice = false) {
     updateReceiptPreview();
 }
 
-// ===== RECENT SALES TABLE (filtered by date, paginated 10 at a time) =====
+// ===== RECENT SALES TABLE (filtered by date, paginated by invoice) =====
 function renderRecentSales() {
     const tbody = document.getElementById('recentSalesBody');
     if (!tbody) return;
 
     const admin = isAdmin();
-    const filtered = salesDateFilter
-        ? _sales.filter(s => (s.sale_date || '').slice(0, 10) === salesDateFilter)
-        : _sales;
-
-    const cents = filtered.reduce((sum, sale) => sum + Math.round(Number(sale.total) * 100), 0);
+    let cents = 0;
+    const invoicesByNumber = new Map();
+    for (const sale of _sales) {
+        if (salesDateFilter && (sale.sale_date || '').slice(0, 10) !== salesDateFilter) continue;
+        cents += Math.round(Number(sale.total) * 100);
+        const invoiceNo = sale.invoice_no || sale.receipt_no;
+        if (!invoicesByNumber.has(invoiceNo)) invoicesByNumber.set(invoiceNo, []);
+        invoicesByNumber.get(invoiceNo).push(sale);
+    }
     setInner('recentSalesTotal', 'Total sales ' + (salesDateFilter || '(all dates)') + ' - ' + formatCurrency(cents / 100));
 
-        const totalPages = Math.max(1, Math.ceil(filtered.length / SALES_PER_PAGE));
-    if (salesPage > totalPages) salesPage = totalPages;
-    if (salesPage < 1) salesPage = 1;
-
+    const invoices = [...invoicesByNumber];
+    const totalPages = Math.max(1, Math.ceil(invoices.length / SALES_PER_PAGE));
+    salesPage = Math.min(Math.max(1, salesPage), totalPages);
     const startIdx = (salesPage - 1) * SALES_PER_PAGE;
-    const sales = filtered.slice(startIdx, startIdx + SALES_PER_PAGE);
+    const page = invoices.slice(startIdx, startIdx + SALES_PER_PAGE);
 
-    renderSalesPagination(filtered.length, totalPages);
+    renderSalesPagination(invoices.length, totalPages);
 
-    if (!sales.length) {
+    if (!page.length) {
         const msg = salesDateFilter ? 'No sales on this date.' : 'No sales recorded yet.';
         tbody.innerHTML = `<tr><td colspan="${admin ? 8 : 7}"><div class="empty-state"><span class="empty-icon">🛒</span><p>${msg}</p></div></td></tr>`;
         return;
     }
 
-    tbody.innerHTML = sales.map(s => {
-        // Edit/Delete follow the Role Permissions toggles (Users page).
-        const canDelete = can('sales', 'delete');
-        return `
+    const canEdit = can('sales', 'edit');
+    const canDelete = can('sales', 'delete');
+    tbody.innerHTML = page.map(([invoiceNo, lines]) => {
+        const sortedLines = lines.slice().sort((a, b) => a.id - b.id);
+        return sortedLines.map((sale, index) => `
         <tr>
-            <td><strong>${escHtml(s.receipt_no)}</strong></td>
-            <td>${escHtml(s.customer_name)}</td>
-            <td>${escHtml(s.product_name)}</td>
-            <td>${s.qty}</td>
-            <td><strong>${formatCurrency(s.total)}</strong></td>
-            ${admin ? `<td><span style="color:#16a34a;font-weight:600;">${formatCurrency(s.profit)}</span></td>` : ''}
-            <td><span class="badge badge-secondary">${escHtml(s.payment_method || 'Cash')}</span></td>
+            ${index === 0 ? `<td rowspan="${lines.length}">
+                <strong>${escHtml(invoiceNo)}</strong>
+                <button type="button" class="btn btn-secondary btn-sm" data-invoice-no="${escHtml(invoiceNo)}">🧾 Invoice</button>
+            </td>` : ''}
+            <td>${escHtml(sale.customer_name)}</td>
+            <td>${escHtml(sale.product_name)}</td>
+            <td>${sale.qty}</td>
+            <td><strong>${formatCurrency(sale.total)}</strong></td>
+            ${admin ? `<td><span style="color:#16a34a;font-weight:600;">${formatCurrency(sale.profit)}</span></td>` : ''}
+            <td><span class="badge badge-secondary">${escHtml(sale.payment_method || 'Cash')}</span></td>
             <td>
                 <div class="action-cell">
-                    <button class="btn btn-secondary btn-sm" onclick="printInvoiceByNo('${escHtml(s.invoice_no || s.receipt_no)}')">🧾 Invoice</button>
-                    ${can('sales', 'edit') ? `<button class="btn btn-warning btn-sm" onclick="openEditSale(${s.id})">✏️ Edit</button>` : ''}
-                    ${canDelete ? `<button class="btn btn-danger btn-sm" onclick="deleteSale(${s.id})">🗑️ Delete</button>` : ''}
+                    ${canEdit ? `<button class="btn btn-warning btn-sm" onclick="openEditSale(${sale.id})">✏️ Edit</button>` : ''}
+                    ${canDelete ? `<button class="btn btn-danger btn-sm" onclick="deleteSale(${sale.id})">🗑️ Delete</button>` : ''}
                 </div>
             </td>
-        </tr>`;
+        </tr>`).join('');
     }).join('');
+
+    tbody.querySelectorAll('[data-invoice-no]').forEach(button => {
+        button.addEventListener('click', () => printInvoiceByNo(button.dataset.invoiceNo));
+    });
 }
 
 // ===== SALES BY PRODUCT =====
