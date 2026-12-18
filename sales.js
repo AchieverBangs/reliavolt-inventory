@@ -1,6 +1,8 @@
 const SALES_PER_PAGE = 10;
 let salesPage = 1;
 let salesDateFilter = '';
+let salesEndDate = '';
+let recentShopId = '';
 
 let salesByProductFrom   = '';
 let salesByProductTo     = '';
@@ -221,16 +223,29 @@ function resetSaleForm() {
 }
 
 // ===== RECENT SALES TABLE =====
+function matchesRecentSale(sale) {
+    if (recentShopId && String(sale.shop_id) !== recentShopId) return false;
+    const from = salesDateFilter || salesEndDate;
+    const to = salesEndDate || salesDateFilter;
+    const day = (sale.sale_date || '').slice(0, 10);
+    return !from || (day >= from && day <= to);
+}
+
 function renderRecentSales() {
+    const shop = document.getElementById('recentSalesShop');
+    if (shop && isAdmin() && shop.options?.length === 1) {
+        for (const item of _shops) shop.add(new Option(item.name, item.id));
+    }
+    const range = salesDateFilter && salesEndDate && salesDateFilter !== salesEndDate
+        ? salesDateFilter + ' to ' + salesEndDate
+        : salesDateFilter || salesEndDate || '(all dates)';
     const tbody = document.getElementById('recentSalesBody');
     if (!tbody) return;
 
-    const filtered = salesDateFilter
-        ? _sales.filter(s => (s.sale_date || '').slice(0, 10) === salesDateFilter)
-        : _sales;
+    const filtered = _sales.filter(matchesRecentSale);
 
     const cents = filtered.reduce((sum, sale) => sum + Math.round(Number(sale.total) * 100), 0);
-    setInner('recentSalesTotal', 'Total sales ' + (salesDateFilter || '(all dates)') + ' - ' + formatCurrency(cents / 100));
+    setInner('recentSalesTotal', salesEndDate && salesDateFilter > salesEndDate ? 'End date must be on or after the start date.' : 'Total sales ' + range + ' - ' + formatCurrency(cents / 100));
 
         const totalPages = Math.max(1, Math.ceil(filtered.length / SALES_PER_PAGE));
     if (salesPage > totalPages) salesPage = totalPages;
@@ -407,16 +422,19 @@ function escHtml(str) {
 
 // ===== INIT =====
 document.addEventListener('DOMContentLoaded', async () => {
-    document.getElementById('recentSalesDateFilter')?.addEventListener('change', e => {
-        salesDateFilter = e.target.value;
+    const recentFilters = ['recentSalesDateFilter', 'recentSalesTo', 'recentSalesShop']
+        .map(id => document.getElementById(id));
+    function applyRecentFilters() {
+        salesDateFilter = recentFilters[0]?.value || '';
+        salesEndDate = recentFilters[1]?.value || '';
+        recentShopId = isAdmin() ? recentFilters[2]?.value || '' : '';
         salesPage = 1;
         renderRecentSales();
-    });
+    }
+    recentFilters.forEach(input => input?.addEventListener('change', applyRecentFilters));
     document.getElementById('clearSalesDateFilterBtn')?.addEventListener('click', () => {
-        salesDateFilter = '';
-        salesPage = 1;
-        document.getElementById('recentSalesDateFilter').value = '';
-        renderRecentSales();
+        for (const input of recentFilters) if (input) input.value = '';
+        applyRecentFilters();
     });
     document.getElementById('salesByProductSearch')?.addEventListener('input', renderSalesByProduct);
     document.getElementById('salesByProductFrom')?.addEventListener('change', e => {

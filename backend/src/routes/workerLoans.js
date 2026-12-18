@@ -4,7 +4,24 @@ const { verifyToken, requireRole } = require('../middleware/auth');
 const { netCommission } = require('../services/commissionEarnings');
 const { periodOf, periodRange } = require('../services/commissionPeriod');
 
-router.use(verifyToken, requireRole('Admin'));
+router.use(verifyToken);
+
+// Self-service reads never accept a worker ID from the browser.
+router.get('/mine', async (req, res, next) => {
+    try {
+        const { rows } = await pool.query(`
+            SELECT l.id,l.amount,l.issued_on::text,l.due_on::text,
+                   l.amount - COALESCE(SUM(r.amount),0) AS balance,
+                   COALESCE(json_agg(json_build_object(
+                       'id', r.id, 'amount', r.amount::text, 'date', r.paid_on::text, 'method', r.method
+                   ) ORDER BY r.id DESC) FILTER (WHERE r.id IS NOT NULL), '[]') AS payments
+            FROM worker_loans l LEFT JOIN worker_repayments r ON r.loan_id=l.id
+            WHERE l.user_id=$1 GROUP BY l.id ORDER BY l.id DESC`, [req.user.id]);
+        res.set('Cache-Control','no-store').json(rows);
+    } catch (err) { next(err); }
+});
+
+router.use(requireRole('Admin'));
 
 router.get('/', async (req, res, next) => {
     try {

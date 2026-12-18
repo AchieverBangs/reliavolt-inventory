@@ -8,6 +8,8 @@ let _settings  = {};
 const SALES_PER_PAGE = 10;
 let salesPage = 1;
 let salesDateFilter = '';
+let salesEndDate = '';
+let recentShopId = '';
 
 let salesByProductFrom   = '';
 let salesByProductTo     = '';
@@ -362,7 +364,22 @@ function resetSaleForm(keepLastInvoice = false) {
 }
 
 // ===== RECENT SALES TABLE (filtered by date, paginated by invoice) =====
+function matchesRecentSale(sale) {
+    if (recentShopId && String(sale.shop_id) !== recentShopId) return false;
+    const from = salesDateFilter || salesEndDate;
+    const to = salesEndDate || salesDateFilter;
+    const day = (sale.sale_date || '').slice(0, 10);
+    return !from || (day >= from && day <= to);
+}
+
 function renderRecentSales() {
+    const shop = document.getElementById('recentSalesShop');
+    if (shop && isAdmin() && shop.options?.length === 1) {
+        for (const item of _shops) shop.add(new Option(item.name, item.id));
+    }
+    const range = salesDateFilter && salesEndDate && salesDateFilter !== salesEndDate
+        ? salesDateFilter + ' to ' + salesEndDate
+        : salesDateFilter || salesEndDate || '(all dates)';
     const tbody = document.getElementById('recentSalesBody');
     if (!tbody) return;
 
@@ -370,13 +387,13 @@ function renderRecentSales() {
     let cents = 0;
     const invoicesByNumber = new Map();
     for (const sale of _sales) {
-        if (salesDateFilter && (sale.sale_date || '').slice(0, 10) !== salesDateFilter) continue;
+        if (!matchesRecentSale(sale)) continue;
         cents += Math.round(Number(sale.total) * 100);
         const invoiceNo = sale.invoice_no || sale.receipt_no;
         if (!invoicesByNumber.has(invoiceNo)) invoicesByNumber.set(invoiceNo, []);
         invoicesByNumber.get(invoiceNo).push(sale);
     }
-    setInner('recentSalesTotal', 'Total sales ' + (salesDateFilter || '(all dates)') + ' - ' + formatCurrency(cents / 100));
+    setInner('recentSalesTotal', salesEndDate && salesDateFilter > salesEndDate ? 'End date must be on or after the start date.' : 'Total sales ' + range + ' - ' + formatCurrency(cents / 100));
 
     const invoices = [...invoicesByNumber];
     const totalPages = Math.max(1, Math.ceil(invoices.length / SALES_PER_PAGE));
@@ -387,7 +404,7 @@ function renderRecentSales() {
     renderSalesPagination(invoices.length, totalPages);
 
     if (!page.length) {
-        const msg = salesDateFilter ? 'No sales on this date.' : 'No sales recorded yet.';
+        const msg = salesDateFilter || salesEndDate || recentShopId ? 'No sales match these filters.' : 'No sales recorded yet.';
         tbody.innerHTML = `<tr><td colspan="${admin ? 8 : 7}"><div class="empty-state"><span class="empty-icon">🛒</span><p>${msg}</p></div></td></tr>`;
         return;
     }
@@ -663,16 +680,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('recordSaleBtn')?.addEventListener('click', recordSale);
     document.getElementById('saveEditSaleBtn')?.addEventListener('click', saveEditSale);
 
-    document.getElementById('recentSalesDateFilter')?.addEventListener('change', e => {
-        salesDateFilter = e.target.value;
+    const recentFilters = ['recentSalesDateFilter', 'recentSalesTo', 'recentSalesShop']
+        .map(id => document.getElementById(id));
+    function applyRecentFilters() {
+        salesDateFilter = recentFilters[0]?.value || '';
+        salesEndDate = recentFilters[1]?.value || '';
+        recentShopId = isAdmin() ? recentFilters[2]?.value || '' : '';
         salesPage = 1;
         renderRecentSales();
-    });
+    }
+    recentFilters.forEach(input => input?.addEventListener('change', applyRecentFilters));
     document.getElementById('clearSalesDateFilterBtn')?.addEventListener('click', () => {
-        salesDateFilter = '';
-        salesPage = 1;
-        document.getElementById('recentSalesDateFilter').value = '';
-        renderRecentSales();
+        for (const input of recentFilters) if (input) input.value = '';
+        applyRecentFilters();
     });
     document.getElementById('salesByProductSearch')?.addEventListener('input', renderSalesByProduct);
     document.getElementById('salesByProductFrom')?.addEventListener('change', e => {

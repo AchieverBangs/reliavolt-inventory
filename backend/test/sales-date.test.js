@@ -33,7 +33,15 @@ for (const file of ['sales.js','Reliavolt-Inventory-Frontend/js/sales.js']) {
         assert.match(nodes.recentSalesTotal.textContent,/2026-11-02.*30$/);
         run('changeSalesPage(2)');
         assert.match(nodes.recentSalesTotal.textContent,/30$/);
+        run('salesDateFilter="2026-11-01"; salesEndDate="2026-11-03"; renderRecentSales()');
+        assert.match(nodes.recentSalesTotal.textContent,/230$/);
+        run('recentShopId="2"; renderRecentSales()');
+        assert.match(nodes.recentSalesTotal.textContent,/200$/);
+        run('salesEndDate=day; renderRecentSales()');
+        assert.match(nodes.recentSalesTotal.textContent,/100$/);
         run('salesDateFilter="2026-11-04"; renderRecentSales()');
+        assert.match(nodes.recentSalesTotal.textContent,/End date/);
+        run('salesEndDate=""; recentShopId=""; renderRecentSales()');
         assert.match(nodes.recentSalesTotal.textContent,/ - 0$/);
     });
 }

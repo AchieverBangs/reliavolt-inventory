@@ -94,6 +94,14 @@ test('repayments earn commission in their own periods, retroactively and without
             await pay(20,'Cash').expect(400);
             const ledger = await request(app).get(url).set('Authorization',auth('Admin')).expect(200);
             assert.equal(ledger.body.loans[0].balance,'19.00');
+            await request(app).get(url+'/mine').expect(401);
+            const personal = await request(app).get(url+'/mine?userId=8')
+                .set('Authorization',auth('Cashier')).expect(200);
+            assert.equal(personal.body[0].balance,'19.00');
+            assert.deepEqual(personal.body[0].payments.map(p => p.method),['Cash','Commission']);
+            const other = await request(app).get(url+'/mine?userId=7')
+                .set('Authorization','Bearer '+jwt.sign({id:8,role:'Cashier'},process.env.JWT_SECRET)).expect(200);
+            assert.deepEqual(other.body,[]);
             const net = await request(app).get('/api/sales/commission/summary?year=2026&month=10')
                 .set('Authorization',auth('Cashier')).expect(200);
             assert.equal(net.body.mine.selected,'9.00');

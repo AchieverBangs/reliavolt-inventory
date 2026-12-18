@@ -5,8 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard — Reliavolt Supply</title>
-    <link rel="stylesheet" href="css/style.css">
-    <link rel="stylesheet" href="css/dashboard.css">
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
 <div class="app-layout">
@@ -93,6 +93,22 @@
         </header>
 
         <main class="page-content">
+            <div style="display:flex;justify-content:flex-end;margin-bottom:1rem">
+                <button type="button" class="btn btn-secondary btn-sm" id="myLoansButton">My Loans</button>
+            </div>
+            <dialog id="myLoansDialog" aria-labelledby="myLoansTitle">
+                <form method="dialog" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:1rem">
+                    <h2 id="myLoansTitle">My Loans</h2>
+                    <button class="btn btn-secondary btn-sm" autofocus>Close</button>
+                </form>
+                <div id="myLoanDetails"></div>
+            </dialog>
+            <style>
+                #myLoansDialog { margin:auto; width:min(32rem,92vw); max-height:85vh; overflow:auto; padding:1.5rem; border:0; border-radius:16px; background:var(--card-bg,white); color:var(--text-color,#172033); line-height:1.55 }
+                [data-theme="dark"] #myLoansDialog { background:#192234; color:#edf2fc }
+                #myLoansDialog::backdrop { background:rgba(10,20,38,.56) }
+                #myLoanDetails p { margin-top:.5rem }
+            </style>
 
             <!-- ===== REGULAR DASHBOARD (hidden for Delivery Person) ===== -->
             <div id="mainDashboard">
@@ -378,9 +394,10 @@
     </div>
 </div>
 
-<script src="js/api.js"></script>
-<script src="js/app.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
 <script src="dashboard.js?v=stock-ledger-1"></script>
+<script src="my-loans.js"></script>
 </body>
 </html>
 
