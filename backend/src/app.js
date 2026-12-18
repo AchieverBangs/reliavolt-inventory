@@ -67,6 +67,7 @@ app.use('/api/expenditures', require('./routes/expenditures'));
 app.use('/api/deliveries', deliveriesRouter);
 app.use('/api/settings',   settingsRouter);
 app.use('/api/activity',   activityRouter);
+app.use('/api/worker-loans', require('./routes/workerLoans'));
 app.use('/api/commission', commissionRouter);
 app.use('/api/ai',         aiRouter);
 app.use('/api/updates',    updatesRouter);

@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(netstat -ano)",
+      "Bash(curl -s -o /dev/null -w \"HTTP Status: %{http_code}\\\\nTime: %{time_total}s\\\\n\" --max-time 15 https://reliavolt-inventory-production.up.railway.app)",
+      "Bash(curl -s -w \"\\\\nHTTP Status: %{http_code}\\\\n\" --max-time 15 https://reliavolt-inventory-production.up.railway.app/api/health)",
+      "Bash(railway --version)",
+      "Bash(env)",
+      "Bash(where railway *)",
+      "Bash(npm ls *)",
+      "Bash(rm -rf \"C:\\\\Users\\\\BANGS\\\\AppData\\\\Roaming\\\\npm\\\\node_modules\\\\@railway\" 2>&1; npm install -g @railway/cli --foreground-scripts 2>&1 | tail -40)",
+      "Bash(tasklist)",
+      "Bash(curl -fsSL https://railway.com/install.sh -o /tmp/railway_install.sh)",
+      "Bash(sh /tmp/railway_install.sh)",
+      "Bash('C:\\\\Users\\\\BANGS/.railway/bin/railway.exe' --version)",
+      "Bash(npm uninstall *)",
+      "Bash('C:\\\\Users\\\\BANGS/.railway/bin/railway.exe' login *)",
+      "Bash('C:\\\\Users\\\\BANGS/.railway/bin/railway.exe' whoami *)",
+      "Bash('C:\\\\Users\\\\BANGS/.railway/bin/railway.exe' list *)",
+      "Bash('C:\\\\Users\\\\BANGS/.railway/bin/railway.exe' link *)",
+      "Bash('C:\\\\Users\\\\BANGS/.railway/bin/railway.exe' service *)",
+      "Bash('C:\\\\Users\\\\BANGS/.railway/bin/railway.exe' status *)"
+    ],
+    "additionalDirectories": [
+      "C:\\Users\\BANGS\\AppData\\Roaming\\npm\\node_modules\\@railway"
+    ]
+  }
+}

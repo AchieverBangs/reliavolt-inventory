@@ -1,3 +1,10 @@
+const SALES_PER_PAGE = 10;
+let salesPage = 1;
+let salesDateFilter = '';
+
+let salesByProductFrom   = '';
+let salesByProductTo     = '';
+let salesByProductShopId = '';
 // ===== STATE =====
 let _products  = [];
 let _shops     = [];
@@ -184,6 +191,7 @@ async function recordSale() {
 
         showToast(`Sale recorded! Receipt: ${sale.receipt_no}`, 'success');
         renderRecentSales();
+        renderSalesByProduct();
         resetSaleForm();
         populateProductSelect();
     } catch (err) {
@@ -217,7 +225,23 @@ function renderRecentSales() {
     const tbody = document.getElementById('recentSalesBody');
     if (!tbody) return;
 
-    const sales = _sales.slice(0, 20);
+    const filtered = salesDateFilter
+        ? _sales.filter(s => (s.sale_date || '').slice(0, 10) === salesDateFilter)
+        : _sales;
+
+    const cents = filtered.reduce((sum, sale) => sum + Math.round(Number(sale.total) * 100), 0);
+    setInner('recentSalesTotal', 'Total sales ' + (salesDateFilter || '(all dates)') + ' - ' + formatCurrency(cents / 100));
+
+        const totalPages = Math.max(1, Math.ceil(filtered.length / SALES_PER_PAGE));
+    if (salesPage > totalPages) salesPage = totalPages;
+    if (salesPage < 1) salesPage = 1;
+
+    const startIdx = (salesPage - 1) * SALES_PER_PAGE;
+    const sales = filtered.slice(startIdx, startIdx + SALES_PER_PAGE);
+
+    renderSalesPagination(filtered.length, totalPages);
+
+
     if (!sales.length) {
         tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><span class="empty-icon">🛒</span><p>No sales recorded yet.</p></div></td></tr>`;
         return;
@@ -238,6 +262,116 @@ function renderRecentSales() {
         </tr>`).join('');
 }
 
+// ===== SALES BY PRODUCT =====
+// A per-product summary of sales — grouped by product_name rather than product_id,
+// since product_id goes null if the product itself is later deleted, but product_name
+// stays on the sale either way. "History" shows every one of that product's sales
+// (within the same From/To/Shop filter below) by date, newest first.
+function populateSalesByProductShopFilter() {
+    const select = document.getElementById('salesByProductShop');
+    if (!select || select.options.length > 1) return; // already populated
+    select.innerHTML = '<option value="">All Shops</option>' +
+        _shops.map(s => `<option value="${s.id}">${escHtml(s.name)}</option>`).join('');
+}
+
+// Shared by the summary table and the History modal, so both always agree on what's
+// currently in view.
+function getFilteredSalesByProduct() {
+    const from   = salesByProductFrom || salesByProductTo;
+    const to     = salesByProductTo || salesByProductFrom;
+    const shopId = salesByProductShopId ? Number(salesByProductShopId) : null;
+
+    return _sales.filter(s => {
+        if (shopId && s.shop_id !== shopId) return false;
+        const d = (s.sale_date || '').slice(0, 10);
+        if (from && d < from) return false;
+        if (to && d > to) return false;
+        return true;
+    });
+}
+
+function renderSalesByProduct() {
+    const tbody = document.getElementById('salesByProductBody');
+    if (!tbody) return;
+
+    populateSalesByProductShopFilter();
+
+    const query = (document.getElementById('salesByProductSearch')?.value || '').toLowerCase().trim();
+    const filteredSales = getFilteredSalesByProduct();
+
+    const groups = Object.create(null);
+    for (const s of filteredSales) {
+        const name = s.product_name || 'Unknown';
+        if (!groups[name]) groups[name] = { name, qty: 0, total: 0 };
+        groups[name].qty   += Number(s.qty) || 0;
+        groups[name].total += Number(s.total) || 0;
+    }
+
+    let rows = Object.values(groups).sort((a, b) => a.name.localeCompare(b.name));
+    if (query) rows = rows.filter(r => r.name.toLowerCase().includes(query));
+
+    if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="4"><div class="empty-state"><span class="empty-icon">🛒</span><p>${filteredSales.length ? 'No products match.' : 'No sales in this range.'}</p></div></td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = rows.map(r => `<tr>
+        <td><strong>${escHtml(r.name)}</strong></td>
+        <td>${r.qty}</td>
+        <td><strong>${formatCurrency(r.total)}</strong></td>
+        <td><button class="btn btn-secondary btn-sm" data-product-history="${escHtml(r.name)}">📋 History</button></td>
+    </tr>`).join('');
+
+    tbody.querySelectorAll('[data-product-history]').forEach(btn => {
+        btn.addEventListener('click', () => openProductSalesHistory(btn.dataset.productHistory));
+    });
+}
+
+function openProductSalesHistory(productName) {
+    setInner('productHistoryName', productName);
+    const tbody = document.getElementById('productHistoryBody');
+    if (tbody) {
+        const sales = getFilteredSalesByProduct()
+            .filter(s => (s.product_name || 'Unknown') === productName)
+            .sort((a, b) => new Date(b.sale_date) - new Date(a.sale_date));
+
+        tbody.innerHTML = sales.length
+            ? sales.map(s => `<tr>
+                <td>${escHtml(s.sale_date.slice(0, 16).replace('T', ' '))}</td>
+                <td><strong>${escHtml(s.receipt_no)}</strong></td>
+                <td>${escHtml(s.customer_name)}</td>
+                <td>${s.qty}</td>
+                <td><strong>${formatCurrency(s.total)}</strong></td>
+                <td><span class="badge badge-secondary">${escHtml(s.payment_method || 'Cash')}</span></td>
+            </tr>`).join('')
+            : `<tr><td colspan="6"><div class="empty-state"><span class="empty-icon">🛒</span><p>No sales found.</p></div></td></tr>`;
+    }
+    openModal('productHistoryModal');
+}
+
+function renderSalesPagination(totalCount, totalPages) {
+    const container = document.getElementById('salesPagination');
+    if (!container) return;
+
+    if (!totalCount) { container.innerHTML = ''; return; }
+
+    const startItem = (salesPage - 1) * SALES_PER_PAGE + 1;
+    const endItem    = Math.min(salesPage * SALES_PER_PAGE, totalCount);
+
+    container.innerHTML = `
+        <span class="pagination-info">Showing ${startItem}–${endItem} of ${totalCount}</span>
+        <div style="display:flex;gap:0.5rem;align-items:center;">
+            <button class="btn btn-secondary btn-sm" ${salesPage <= 1 ? 'disabled' : ''} onclick="changeSalesPage(${salesPage - 1})">← Prev</button>
+            <span style="font-size:0.85rem;color:var(--text-light);">Page ${salesPage} of ${totalPages}</span>
+            <button class="btn btn-secondary btn-sm" ${salesPage >= totalPages ? 'disabled' : ''} onclick="changeSalesPage(${salesPage + 1})">Next →</button>
+        </div>`;
+}
+
+function changeSalesPage(page) {
+    salesPage = page;
+    renderRecentSales();
+}
+
 // ===== DELETE SALE =====
 async function deleteSale(id) {
     const sale = _sales.find(s => s.id === id);
@@ -249,6 +383,7 @@ async function deleteSale(id) {
             _sales = _sales.filter(s => s.id !== id);
             showToast(`Receipt ${sale.receipt_no} deleted.`, 'warning');
             renderRecentSales();
+            renderSalesByProduct();
         } catch (err) {
             showToast(err.message, 'error');
         }
@@ -272,6 +407,43 @@ function escHtml(str) {
 
 // ===== INIT =====
 document.addEventListener('DOMContentLoaded', async () => {
+    document.getElementById('recentSalesDateFilter')?.addEventListener('change', e => {
+        salesDateFilter = e.target.value;
+        salesPage = 1;
+        renderRecentSales();
+    });
+    document.getElementById('clearSalesDateFilterBtn')?.addEventListener('click', () => {
+        salesDateFilter = '';
+        salesPage = 1;
+        document.getElementById('recentSalesDateFilter').value = '';
+        renderRecentSales();
+    });
+    document.getElementById('salesByProductSearch')?.addEventListener('input', renderSalesByProduct);
+    document.getElementById('salesByProductFrom')?.addEventListener('change', e => {
+        salesByProductFrom = e.target.value;
+        renderSalesByProduct();
+    });
+    document.getElementById('salesByProductTo')?.addEventListener('change', e => {
+        salesByProductTo = e.target.value;
+        renderSalesByProduct();
+    });
+    document.getElementById('salesByProductShop')?.addEventListener('change', e => {
+        salesByProductShopId = e.target.value;
+        renderSalesByProduct();
+    });
+    document.getElementById('clearSalesByProductFilterBtn')?.addEventListener('click', () => {
+        salesByProductFrom = ''; salesByProductTo = ''; salesByProductShopId = '';
+        const fromEl = document.getElementById('salesByProductFrom');
+        const toEl   = document.getElementById('salesByProductTo');
+        const shopEl = document.getElementById('salesByProductShop');
+        const searchEl = document.getElementById('salesByProductSearch');
+        if (fromEl) fromEl.value = '';
+        if (toEl) toEl.value = '';
+        if (shopEl) shopEl.value = '';
+        if (searchEl) searchEl.value = '';
+        renderSalesByProduct();
+    });
+
     try {
         [_products, _shops, _customers, _sales, _settings] = await Promise.all([
             api.get('/api/products'),
@@ -289,6 +461,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     populateProductSelect();
     populateCustomerDatalist();
     renderRecentSales();
+    renderSalesByProduct();
     updateAmountDisplay();
     updateReceiptPreview();
 

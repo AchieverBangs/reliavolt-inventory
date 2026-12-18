@@ -25,4 +25,13 @@ const commissionEarnings = `(
     SELECT id, commission_user_id, commission_date, earned_commission FROM slices
 )`;
 
-module.exports = { commissionEarnings };
+// Keep gross sales intact. A null sale ID excludes deductions from sales counts.
+const netCommission = `(
+    SELECT * FROM ${commissionEarnings} gross
+    UNION ALL
+    SELECT NULL, l.user_id, r.paid_on, -r.amount
+    FROM worker_repayments r JOIN worker_loans l ON l.id = r.loan_id
+    WHERE r.method = 'Commission'
+)`;
+
+module.exports = { commissionEarnings, netCommission };

@@ -371,7 +371,10 @@ function renderRecentSales() {
         ? _sales.filter(s => (s.sale_date || '').slice(0, 10) === salesDateFilter)
         : _sales;
 
-    const totalPages = Math.max(1, Math.ceil(filtered.length / SALES_PER_PAGE));
+    const cents = filtered.reduce((sum, sale) => sum + Math.round(Number(sale.total) * 100), 0);
+    setInner('recentSalesTotal', 'Total sales ' + (salesDateFilter || '(all dates)') + ' - ' + formatCurrency(cents / 100));
+
+        const totalPages = Math.max(1, Math.ceil(filtered.length / SALES_PER_PAGE));
     if (salesPage > totalPages) salesPage = totalPages;
     if (salesPage < 1) salesPage = 1;
 
@@ -424,8 +427,8 @@ function populateSalesByProductShopFilter() {
 // Shared by the summary table and the History modal, so both always agree on what's
 // currently in view.
 function getFilteredSalesByProduct() {
-    const from   = salesByProductFrom;
-    const to     = salesByProductTo;
+    const from   = salesByProductFrom || salesByProductTo;
+    const to     = salesByProductTo || salesByProductFrom;
     const shopId = salesByProductShopId ? Number(salesByProductShopId) : null;
 
     return _sales.filter(s => {
@@ -446,7 +449,7 @@ function renderSalesByProduct() {
     const query = (document.getElementById('salesByProductSearch')?.value || '').toLowerCase().trim();
     const filteredSales = getFilteredSalesByProduct();
 
-    const groups = {};
+    const groups = Object.create(null);
     for (const s of filteredSales) {
         const name = s.product_name || 'Unknown';
         if (!groups[name]) groups[name] = { name, qty: 0, total: 0 };
@@ -484,7 +487,7 @@ function openProductSalesHistory(productName) {
 
         tbody.innerHTML = sales.length
             ? sales.map(s => `<tr>
-                <td>${formatDateTime(s.sale_date)}</td>
+                <td>${escHtml(s.sale_date.slice(0, 16).replace('T', ' '))}</td>
                 <td><strong>${escHtml(s.receipt_no)}</strong></td>
                 <td>${escHtml(s.customer_name)}</td>
                 <td>${s.qty}</td>

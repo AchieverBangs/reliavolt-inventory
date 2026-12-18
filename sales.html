@@ -5,8 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sales — Reliavolt Supply</title>
-    <link rel="stylesheet" href="css/style.css">
-    <link rel="stylesheet" href="css/sales.css">
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="sales.css">
 </head>
 <body>
 <div class="app-layout">
@@ -59,6 +59,7 @@
                 <span class="nav-label">Reports</span>
             </a>
             <a href="pre-inventory.html" class="nav-item nav-admin"><span class="nav-icon">&#128674;</span><span class="nav-label">Pre-inventory</span></a>
+            <a href="worker-loans.html" class="nav-item nav-admin hidden"><span class="nav-icon">&#129309;</span><span class="nav-label">Worker Loans</span></a>
             <a href="expenditures.html" class="nav-item"><span class="nav-icon">&#128184;</span><span class="nav-label">Expenditure</span></a>
             <a href="settings.html" class="nav-item">
                 <span class="nav-icon">⚙️</span>
@@ -254,11 +255,59 @@
 
             </div>
 
+            <!-- Sales by Product -->
+            <div class="recent-sales-section">
+                <div class="section-header">
+                    <div class="section-title">Sales by Product</div>
+                </div>
+                <div class="page-toolbar" style="margin-bottom:0.75rem;">
+                    <div class="toolbar-group">
+                        <div class="search-bar search-wide">
+                            <span class="search-icon">🔍</span>
+                            <input type="text" id="salesByProductSearch" placeholder="Search a product, e.g. V90...">
+                        </div>
+                        <label class="form-label" style="margin:0;">Date / From</label>
+                        <input type="date" class="form-control" id="salesByProductFrom" style="max-width:150px;">
+                        <label class="form-label" style="margin:0;">To (optional)</label>
+                        <input type="date" class="form-control" id="salesByProductTo" style="max-width:150px;">
+                        <select class="form-control nav-admin hidden" id="salesByProductShop" style="max-width:170px;">
+                            <option value="">All Shops</option>
+                        </select>
+                        <button class="btn btn-secondary btn-sm" id="clearSalesByProductFilterBtn">Clear</button>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Product</th>
+                                    <th>Qty Sold</th>
+                                    <th>Total Revenue</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="salesByProductBody">
+                                <tr><td colspan="4"><div class="empty-state"><span class="empty-icon">🛒</span><p>No sales recorded yet.</p></div></td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
             <!-- Recent Sales -->
             <div class="recent-sales-section">
                 <div class="section-header">
                     <div class="section-title">Recent Sales</div>
                     <a href="reports.html" class="btn btn-secondary btn-sm">Full Report</a>
+                </div>
+                <div class="page-toolbar" style="margin-bottom:0.75rem;">
+                    <div class="toolbar-group">
+                        <label class="form-label" style="margin:0;">Date</label>
+                        <input type="date" class="form-control" id="recentSalesDateFilter" style="max-width:160px;">
+                        <button class="btn btn-secondary btn-sm" id="clearSalesDateFilterBtn">Clear</button>
+                    </div>
+                    <strong id="recentSalesTotal" role="status" style="font-size:1.1rem"></strong>
                 </div>
                 <div class="card">
                     <div class="table-wrapper">
@@ -280,6 +329,7 @@
                             </tbody>
                         </table>
                     </div>
+                    <div class="pagination" id="salesPagination"></div>
                 </div>
             </div>
 
@@ -320,9 +370,40 @@
     </div>
 </div>
 
-<script src="js/api.js"></script>
-<script src="js/app.js"></script>
-<script src="js/sales.js"></script>
+<div class="modal-overlay" id="productHistoryModal">
+    <div class="modal modal-lg">
+        <div class="modal-header">
+            <h2 class="modal-title">Sales History — <span id="productHistoryName">—</span></h2>
+            <button class="modal-close" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Receipt No</th>
+                            <th>Customer</th>
+                            <th>Qty</th>
+                            <th>Total</th>
+                            <th>Payment</th>
+                        </tr>
+                    </thead>
+                    <tbody id="productHistoryBody">
+                        <tr><td colspan="6"><div class="empty-state"><span class="empty-icon">🛒</span><p>No sales found.</p></div></td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary modal-close">Close</button>
+        </div>
+    </div>
+</div>
+
+<script src="api.js"></script>
+<script src="app.js"></script>
+<script src="sales.js"></script>
 </body>
 </html>
 

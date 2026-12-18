@@ -698,3 +698,24 @@ BEGIN
    WHERE p.id=a.pre_inventory_id AND u.id=p.commission_user_id AND u.shop_id=a.shop_id;
  END IF;
 END; $$;
+
+-- Worker loans
+CREATE TABLE IF NOT EXISTS worker_loans (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    issued_on DATE NOT NULL,
+    due_on DATE CHECK (due_on >= issued_on),
+    recorded_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS worker_repayments (
+    id SERIAL PRIMARY KEY,
+    loan_id INTEGER NOT NULL REFERENCES worker_loans(id),
+    amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    paid_on DATE NOT NULL,
+    method TEXT NOT NULL CHECK (method IN ('Commission','Cash','Mobile money','Bank transfer')),
+    recorded_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS worker_repayments_loan ON worker_repayments(loan_id);

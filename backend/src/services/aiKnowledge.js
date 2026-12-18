@@ -5,7 +5,7 @@ const pool = require('../db/pool');
 const BUSINESS_TABLES = new Set([
     'shops', 'users', 'products', 'customers', 'sales', 'issued_receipt_numbers',
     'credit_payments', 'credit_payment_allocations', 'stock_movements',
-    'commission_settlements', 'activity_log', 'login_history', 'deliveries',
+    'worker_loans', 'worker_repayments', 'commission_settlements', 'activity_log', 'login_history', 'deliveries',
     'delivery_items', 'settings', 'app_updates', 'expenditures', 'deposits',
     'pre_inventory', 'pre_inventory_allocations', 'role_permissions'
 ]);

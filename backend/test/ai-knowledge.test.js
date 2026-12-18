@@ -4,6 +4,7 @@ const pool=require('../src/db/pool');
 const knowledge=require('../src/services/aiKnowledge');
 const admin={role:'Admin'};
 const definitions=[
+ ['worker_loans','amount','numeric'],['worker_repayments','method','text'],
  ['deposits','id','integer'],['deposits','amount','numeric'],['deposits','shop_id','integer'],
  ['deposits','deposit_date','date'],['deposits','receipt_number','character varying'],
  ['deposits','receipt_data','bytea'],['deposits','api_key','text'],
@@ -14,6 +15,7 @@ async function database(handler,fn){const original=pool.query;const calls=[];poo
 test('live discovery includes new safe fields but excludes credentials, files and unregistered tables',async()=>{
  await database(()=>({rows:[...definitions,{table_name:'deposits',column_name:'bank_name',data_type:'text'}]}),async()=>{
   const catalog=await knowledge.catalog(admin);
+  assert.ok(catalog.worker_loans && catalog.worker_repayments);
   assert.ok(catalog.deposits.some(c=>c.name==='bank_name'));
   assert.ok(!catalog.deposits.some(c=>/receipt_data|api_key/.test(c.name)));
   assert.deepEqual(catalog.users,[{name:'name',type:'text'}]);
@@ -23,6 +25,7 @@ test('live discovery includes new safe fields but excludes credentials, files an
 test('new company-wide tools reject all non-admin roles before querying the database',async()=>{
  await database(()=>{throw new Error('Database must not be reached');},async calls=>{
   for(const role of ['Manager','Cashier','Stock Manager','Delivery Person']){
+   await assert.rejects(knowledge.run('query_business_records',{table:'worker_loans'},{role}),/only to Admin/);
    await assert.rejects(knowledge.context({role}),/only to Admin/);
    await assert.rejects(knowledge.run('query_business_records',{table:'deposits'},{role}),/only to Admin/);
    await assert.rejects(knowledge.catalog({role}),/only to Admin/);

@@ -1,4 +1,4 @@
-const { commissionEarnings } = require('../services/commissionEarnings');
+const { netCommission } = require('../services/commissionEarnings');
 const { periodRange } = require('../services/commissionPeriod');
 const express   = require('express');
 const rateLimit = require('express-rate-limit');
@@ -409,7 +409,7 @@ async function runTool(name, input, req) {
             if (!admin) {
                 const { rows } = await pool.query(
                     `SELECT COALESCE(SUM(earned_commission), 0) AS total_commission, COUNT(DISTINCT id)::int AS sales_count
-                     FROM ${commissionEarnings} AS earnings
+                     FROM ${netCommission} AS earnings
                      WHERE commission_user_id = $1 AND commission_date >= $2 AND commission_date < ($3::date + INTERVAL '1 day')`,
                     [req.user.id, input.from, input.to]
                 );
@@ -418,7 +418,7 @@ async function runTool(name, input, req) {
             const { rows } = await pool.query(
                 `SELECT u.name, COALESCE(SUM(s.earned_commission), 0) AS total_commission, COUNT(DISTINCT s.id)::int AS sales_count
                  FROM users u
-                 LEFT JOIN ${commissionEarnings} s ON s.commission_user_id = u.id
+                 LEFT JOIN ${netCommission} s ON s.commission_user_id = u.id
                      AND s.commission_date >= $1 AND s.commission_date < ($2::date + INTERVAL '1 day')
                  WHERE ($3::text IS NULL OR u.name ILIKE $3)
                  GROUP BY u.name
@@ -704,7 +704,7 @@ async function runTool(name, input, req) {
                  JOIN users u ON u.id = cs.user_id
                  LEFT JOIN (
                      SELECT commission_user_id, SUM(earned_commission) AS total
-                     FROM ${commissionEarnings} AS earnings
+                     FROM ${netCommission} AS earnings
                      WHERE commission_date >= $3::date AND commission_date < $4::date
                      GROUP BY commission_user_id
                  ) e ON e.commission_user_id = cs.user_id
@@ -754,6 +754,7 @@ You can help with three kinds of requests:
    - Reports: Daily/Weekly/Monthly sales, Profit (Admin), Low Stock, Stock (added/sold/remaining per product, printable to PDF via the browser's print dialog), Chart, By Shop.
    - Credit history: on the Credit page, select Past Credit ? Fully Paid to find settled accounts or All Credit History to include everyone with credit records. Search by customer name or phone, then click History for credit sales, repayment dates, amounts, and a printable record. Staff only see their own shop. Admins can click Edit beside an individual credit sale in History to correct quantity and unit price. This adjusts stock, balance and commission while keeping its invoice and repayments; the new total cannot be below the amount already paid.
    - Credit repayment commission: from September 2026 onward, partial and full repayments earn proportional commission in the commission period of the recorded payment date, including September and October history. The original salesperson earns it, not the payment collector.
+   - Worker Loans is Admin-only. Subtract all worker_repayments by loan_id from worker_loans.amount to find the balance. due_on is planned, paid_on is actual. Only Commission repayments reduce commission in the paid_on period. Commission summaries and settlements already include deductions. Never subtract twice.
    - Commission: a flat amount per unit sold, set per product, optionally assigned to one designated staff member who always earns it regardless of who processes the sale; commission months were calendar months up to August 2026; from then on they run from the 15th to the 14th of the next month, with the "September 2026" commission month covering 1 Sep – 14 Oct 2026 as the changeover (October 2026 = 15 Oct – 14 Nov, and so on); once a commission month ends, both the staff member and an Admin confirm it separately (received / paid).
    - Settings, Users and Shops (Admin only), System Logs (Admin only, full activity audit trail).
 

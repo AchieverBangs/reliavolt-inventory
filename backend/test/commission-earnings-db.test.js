@@ -45,7 +45,19 @@ test('repayments earn commission in their own periods, retroactively and without
             CREATE TEMP TABLE commission_settlements (id INT, user_id INT, year INT, month INT,
                 total_commission NUMERIC, staff_confirmed_at TIMESTAMP, admin_confirmed_at TIMESTAMP);`);
         const pool = require('../src/db/pool');
+        await client.query("ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'Active', ADD COLUMN can_write BOOLEAN DEFAULT true");
+        const ddl = require('fs').readFileSync(path.join(__dirname,'../schema.sql'),'utf8')
+            .split('-- Worker loans')[1].split('CREATE INDEX')[0];
+        await client.query(ddl.replaceAll('CREATE TABLE IF NOT EXISTS','CREATE TEMP TABLE'));
         const originalQuery = pool.query;
+        const originalConnect = pool.connect;
+        pool.connect = async () => ({
+            query: (sql, values) => client.query(({
+                BEGIN: 'SAVEPOINT repayment', COMMIT: 'RELEASE SAVEPOINT repayment',
+                ROLLBACK: 'ROLLBACK TO SAVEPOINT repayment'
+            })[sql] || sql, values),
+            release() {}
+        });
         const request = require('supertest');
         const jwt = require('jsonwebtoken');
         process.env.JWT_SECRET = 'commission-regression-test';
@@ -68,7 +80,26 @@ test('repayments earn commission in their own periods, retroactively and without
                 .set('Authorization',auth('Cashier'))).status,403);
             assert.equal((await request(app).get('/api/sales/commission/summary')
                 .set('Authorization',auth('Stock Manager'))).status,403);
-        } finally { pool.query = originalQuery; }
+            const url = '/api/worker-loans';
+            for (const role of ['Cashier','Manager','Stock Manager','Delivery Person']) {
+                await request(app).get(url).set('Authorization',auth(role)).expect(403);
+                await request(app).post(url).set('Authorization',auth(role)).send({}).expect(403);
+            }
+            const post = (path,body) => request(app).post(url+path).set('Authorization',auth('Admin')).send(body);
+            await post('',{userId:7,amount:'30',date:'2026-10-15'}).expect(201);
+            const pay = (amount,method='Commission') => post('/1/repayments',{date:'2026-10-21',amount,method});
+            await pay(5).expect(201);
+            await pay(10).expect(400);
+            await pay(6,'Cash').expect(201);
+            await pay(20,'Cash').expect(400);
+            const ledger = await request(app).get(url).set('Authorization',auth('Admin')).expect(200);
+            assert.equal(ledger.body.loans[0].balance,'19.00');
+            const net = await request(app).get('/api/sales/commission/summary?year=2026&month=10')
+                .set('Authorization',auth('Cashier')).expect(200);
+            assert.equal(net.body.mine.selected,'9.00');
+            await client.query('INSERT INTO commission_settlements(user_id,year,month,admin_confirmed_at) VALUES(7,2026,10,NOW())');
+            await pay(1).expect(400);
+        } finally { pool.query = originalQuery; pool.connect = originalConnect; }
         // Reversing a repayment removes its slice and reduces the lifetime total.
         await client.query(`DELETE FROM credit_payment_allocations WHERE payment_id=2;
             DELETE FROM credit_payments WHERE id=2; UPDATE sales SET credit_amount_paid=20 WHERE id=1;`);

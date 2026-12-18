@@ -1,4 +1,4 @@
-const { commissionEarnings } = require('../services/commissionEarnings');
+const { netCommission } = require('../services/commissionEarnings');
 const express = require('express');
 const pool    = require('../db/pool');
 const { verifyToken, requireRole } = require('../middleware/auth');
@@ -24,7 +24,7 @@ router.get('/pending-mine', verifyToken, requireRole(...SALE_ROLES), async (req,
                 SELECT EXTRACT(YEAR FROM ${periodExpr('commission_date')})::int AS year,
                        EXTRACT(MONTH FROM ${periodExpr('commission_date')})::int AS month,
                        SUM(earned_commission) AS total
-                FROM ${commissionEarnings} AS earnings
+                FROM ${netCommission} AS earnings
                 WHERE commission_user_id = $1
                   AND commission_date < $2::date
                 GROUP BY 1, 2
@@ -51,16 +51,20 @@ router.post('/confirm-mine', verifyToken, requireRole(...SALE_ROLES), async (req
     if (!year || !month || month < 1 || month > 12) {
         return res.status(400).json({ error: 'Valid year and month (1-12) are required' });
     }
+    let client;
     try {
-        const { rows: totalRows } = await pool.query(
-            `SELECT COALESCE(SUM(earned_commission), 0) AS total FROM ${commissionEarnings} AS earnings
+        client = await pool.connect();
+        await client.query('BEGIN');
+        await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [req.user.id]);
+        const { rows: totalRows } = await client.query(
+            `SELECT COALESCE(SUM(earned_commission), 0) AS total FROM ${netCommission} AS earnings
              WHERE commission_user_id = $1
                AND commission_date >= $2::date AND commission_date < $3::date`,
             [req.user.id, periodRange(year, month).start, periodRange(year, month).end]
         );
         const total = totalRows[0].total;
 
-        const { rows } = await pool.query(
+        const { rows } = await client.query(
             `INSERT INTO commission_settlements (user_id, year, month, total_commission, staff_confirmed_at)
              VALUES ($1, $2, $3, $4, NOW())
              ON CONFLICT (user_id, year, month)
@@ -68,13 +72,15 @@ router.post('/confirm-mine', verifyToken, requireRole(...SALE_ROLES), async (req
              RETURNING *`,
             [req.user.id, year, month, total]
         );
+        await client.query('COMMIT');
         logActivity(req, 'confirm', 'commission_settlement', rows[0].id,
             `Confirmed receipt of ${total} commission for ${year}-${String(month).padStart(2, '0')}`);
         res.json(rows[0]);
     } catch (err) {
+        if (client) await client.query('ROLLBACK');
         console.error(err);
         res.status(500).json({ error: 'Internal server error' });
-    }
+    } finally { client?.release(); }
 });
 
 // GET /api/commission/pending-admin — Admin only. Past months, per staff member, where
@@ -89,7 +95,7 @@ router.get('/pending-admin', verifyToken, requireRole('Admin'), async (req, res)
                        EXTRACT(YEAR FROM ${periodExpr('commission_date')})::int AS year,
                        EXTRACT(MONTH FROM ${periodExpr('commission_date')})::int AS month,
                        SUM(earned_commission) AS total
-                FROM ${commissionEarnings} AS earnings
+                FROM ${netCommission} AS earnings
                 WHERE commission_user_id IS NOT NULL
                   AND commission_date < $1::date
                 GROUP BY 1, 2, 3
@@ -118,16 +124,20 @@ router.post('/:userId/confirm-admin', verifyToken, requireRole('Admin'), async (
     if (!userId || !year || !month || month < 1 || month > 12) {
         return res.status(400).json({ error: 'Valid userId, year and month (1-12) are required' });
     }
+    let client;
     try {
-        const { rows: totalRows } = await pool.query(
-            `SELECT COALESCE(SUM(earned_commission), 0) AS total FROM ${commissionEarnings} AS earnings
+        client = await pool.connect();
+        await client.query('BEGIN');
+        await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
+        const { rows: totalRows } = await client.query(
+            `SELECT COALESCE(SUM(earned_commission), 0) AS total FROM ${netCommission} AS earnings
              WHERE commission_user_id = $1
                AND commission_date >= $2::date AND commission_date < $3::date`,
             [userId, periodRange(year, month).start, periodRange(year, month).end]
         );
         const total = totalRows[0].total;
 
-        const { rows } = await pool.query(
+        const { rows } = await client.query(
             `INSERT INTO commission_settlements (user_id, year, month, total_commission, admin_confirmed_at, admin_confirmed_by)
              VALUES ($1, $2, $3, $4, NOW(), $5)
              ON CONFLICT (user_id, year, month)
@@ -135,13 +145,15 @@ router.post('/:userId/confirm-admin', verifyToken, requireRole('Admin'), async (
              RETURNING *`,
             [userId, year, month, total, req.user.id]
         );
+        await client.query('COMMIT');
         logActivity(req, 'confirm', 'commission_settlement', rows[0].id,
             `Confirmed payment of ${total} commission for user #${userId}, ${year}-${String(month).padStart(2, '0')}`);
         res.json(rows[0]);
     } catch (err) {
+        if (client) await client.query('ROLLBACK');
         console.error(err);
         res.status(500).json({ error: 'Internal server error' });
-    }
+    } finally { client?.release(); }
 });
 
 module.exports = router;
