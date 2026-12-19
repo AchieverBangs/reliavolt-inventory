@@ -11,11 +11,66 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const id of ['issued','paid']) el(id).value = el(id).max = today;
     el('issued').onchange = () => { el('due').min = el('issued').value; };
     el('issued').onchange();
-    el('method').onchange = () => { el('commissionHint').hidden = el('method').value !== 'Commission'; };
+    const feedback = el('repaymentStatus');
+    const hint = el('commissionHint');
+    const periodSelect = el('commissionPeriod');
+    function periodLabel(period) {
+        const last = new Date(Date.parse(period.end) - 86400000);
+        return period.start + ' to ' + last.toISOString().slice(0,10);
+    }
+    function receiptMode(active) {
+        el('receiptField').hidden = !active;
+        el('commissionReceived').disabled = el('alreadyWithheld').disabled = !active;
+        el('commissionReceived').value = '';
+        el('alreadyWithheld').checked = false;
+    }
+    let preview = 0;
+    async function updateCommission() {
+        const version = ++preview;
+        receiptMode(false);
+        el('periodField').hidden = true;
+        periodSelect.replaceChildren(new Option('Payment date period',''));
+        feedback.textContent = '';
+        const id = el('loan').value;
+        const date = el('paid').value;
+        hint.hidden = el('method').value !== 'Commission';
+        if (hint.hidden) return;
+        if (!id || !date) {
+            hint.textContent = 'Select a loan and payment date to see available commission.';
+            return;
+        }
+        hint.textContent = 'Checking commission...';
+        try {
+            const result = await api.get(url + '/' + id + '/commission?date=' + encodeURIComponent(date));
+            if (version !== preview || !result) return;
+            const choices = [result, ...(result.earlier || [])];
+            periodSelect.replaceChildren(...choices.map(p => new Option(
+                periodLabel(p) + (p.confirmed ? ' (confirmed)' : ' - ' + formatCurrency(p.remaining)), p.start)));
+            el('periodField').hidden = choices.length === 1;
+            periodSelect.onchange = () => {
+                feedback.textContent = '';
+                const current = choices.find(p => p.start === periodSelect.value) || result;
+                receiptMode(current.staffConfirmed);
+                if (current.staffConfirmed) {
+                    hint.textContent = 'Receipt confirmed for ' + periodLabel(current) + '. Recorded commission is ' +
+                        formatCurrency(current.remaining) + '. Enter only the amount already withheld in Amount above. This records the past deduction without charging a later payout.';
+                    return;
+                }
+                hint.textContent = current.confirmed
+                    ? 'Commission for ' + periodLabel(current) + ' has already been confirmed.'
+                    : 'Available commission for ' + periodLabel(current) + ' is ' + formatCurrency(current.remaining) + '.';
+            };
+            periodSelect.onchange();
+        } catch {
+            if (version === preview) hint.textContent = 'Unable to preview commission. It will be checked when you save.';
+        }
+    }
+    el('method').onchange = el('paid').onchange = updateCommission;
     el('loan').onchange = () => {
         const loan = loans.get(Number(el('loan').value));
-        el('payment').max = loan?.balance || '0';
+        el('payment').max = loan?.balance || '999999999999.99';
         el('paid').min = loan?.issued_on || '';
+        updateCommission();
     };
 
     function table(id, rows, columns) {
@@ -44,7 +99,7 @@ document.addEventListener('DOMContentLoaded', () => {
         table('loanRows',data.loans.map(l => ['#'+l.id,workerName(l),l.issued_on,l.due_on || '-',
             formatCurrency(l.amount),formatCurrency(l.amount-l.balance),Number(l.balance) ? formatCurrency(l.balance) : 'Paid']),7);
         table('paymentRows',data.payments.map(p => [p.paid_on,workerName(loans.get(p.loan_id)),
-            '#'+p.loan_id,p.method,formatCurrency(p.amount),p.recorder]),6);
+            '#'+p.loan_id,(p.commission_on ? 'Commission ending ' + p.commission_on : p.method) + (p.commission_received != null ? ' (already withheld, worker received ' + formatCurrency(p.commission_received) + ')' : ''),formatCurrency(p.amount),p.recorder]),6);
         issue.querySelector('button').disabled = !data.workers.length;
         repay.querySelector('button').disabled = !open.length;
     }
@@ -68,17 +123,37 @@ document.addEventListener('DOMContentLoaded', () => {
         const payload = payment
             ? { amount: el('payment').value, date: el('paid').value, method: el('method').value }
             : { amount: el('principal').value, date: el('issued').value, due: el('due').value, userId: Number(el('worker').value) };
+        if (payment && payload.method === 'Commission' && periodSelect.value) {
+            payload.commissionStart = periodSelect.value;
+            if (!el('receiptField').hidden) {
+                if (!el('alreadyWithheld').checked || !el('commissionReceived').value) {
+                    feedback.textContent = 'Enter the amount received and confirm the deduction already happened.';
+                    return;
+                }
+                payload.received = el('commissionReceived').value;
+            }
+        }
         const button = event.target.querySelector('button');
         button.disabled = el('refreshLoans').disabled = true;
+        const message = payment ? feedback : status;
+        const label = button.textContent;
+        button.textContent = 'Saving...';
+        message.textContent = '';
         try {
-            await api.post(path,payload);
+            const result = await api.post(path,payload);
+            if (!result?.saved) throw new Error('Save not confirmed. Check the history before trying again.');
             el(payment ? 'payment' : 'principal').value = '';
             if (!payment) el('due').value = '';
-            await refresh(payment ? 'Repayment recorded.' : 'Loan recorded.');
+            const confirmation = payment
+                ? formatCurrency(payload.amount) + (payload.received != null ? ' recorded as already withheld' : payload.method === 'Commission' ? ' deducted from commission' : ' paid by ' + payload.method) + ' for loan #' + el('loan').value + '.'
+                : 'Loan recorded.';
+            await refresh(confirmation);
+            if (payment) feedback.textContent = confirmation;
         } catch (err) {
-            status.textContent = err.message;
+            message.textContent = err.message;
+            if (payment) feedback.focus();
             button.disabled = el('refreshLoans').disabled = false;
-        }
+        } finally { button.textContent = label; }
     }
     issue.onsubmit = repay.onsubmit = save;
     el('refreshLoans').onclick = () => refresh();

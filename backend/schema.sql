@@ -718,4 +718,10 @@ CREATE TABLE IF NOT EXISTS worker_repayments (
     recorded_by INTEGER NOT NULL REFERENCES users(id),
     created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
+-- Earlier unpaid commission is charged on its closing day. Null uses the actual payment date.
+ALTER TABLE worker_repayments ADD COLUMN IF NOT EXISTS commission_on DATE
+    CHECK (commission_on IS NULL OR (method = 'Commission' AND commission_on <= paid_on));
+-- Actual take-home amount for a deduction reported after receipt confirmation.
+ALTER TABLE worker_repayments ADD COLUMN IF NOT EXISTS commission_received NUMERIC(14,2)
+    CHECK (commission_received IS NULL OR (method = 'Commission' AND commission_received >= 0));
 CREATE INDEX IF NOT EXISTS worker_repayments_loan ON worker_repayments(loan_id);

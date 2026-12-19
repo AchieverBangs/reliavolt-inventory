@@ -88,7 +88,14 @@ test('repayments earn commission in their own periods, retroactively and without
             const post = (path,body) => request(app).post(url+path).set('Authorization',auth('Admin')).send(body);
             await post('',{userId:7,amount:'30',date:'2026-10-15'}).expect(201);
             const pay = (amount,method='Commission') => post('/1/repayments',{date:'2026-10-21',amount,method});
-            await pay(5).expect(201);
+            const preview = (role='Admin') => request(app).get(url+'/1/commission?date=2026-10-21')
+                .set('Authorization',auth(role));
+            await preview('Cashier').expect(403);
+            const before = await preview().expect(200);
+            assert.equal(before.body.start,'2026-10-15');
+            assert.equal(before.body.remaining,'14.00');
+            await pay('5.00').expect(201);
+            assert.equal((await preview().expect(200)).body.remaining,'9.00');
             await pay(10).expect(400);
             await pay(6,'Cash').expect(201);
             await pay(20,'Cash').expect(400);
@@ -107,6 +114,38 @@ test('repayments earn commission in their own periods, retroactively and without
             assert.equal(net.body.mine.selected,'9.00');
             await client.query('INSERT INTO commission_settlements(user_id,year,month,admin_confirmed_at) VALUES(7,2026,10,NOW())');
             await pay(1).expect(400);
+            const locked = (await preview().expect(200)).body;
+            assert.equal(locked.confirmed,true);
+            assert.equal(locked.earlier[0].remaining,'2.00');
+            const earlierPayment = commissionStart => post('/1/repayments',{
+                date:'2026-10-21',amount:'2.00',method:'Commission',commissionStart
+            });
+            await earlierPayment('2026-11-15').expect(400);
+            await earlierPayment('2026-09-01').expect(201);
+            await earlierPayment('2026-09-01').expect(400);
+            const updated = (await request(app).get(url).set('Authorization',auth('Admin')).expect(200)).body;
+            assert.equal(updated.payments[0].paid_on,'2026-10-21');
+            assert.equal(updated.payments[0].commission_on,'2026-10-14');
+            assert.equal(updated.loans[0].balance,'17.00');
+            assert.ok(!(await preview()).body.earlier.some(p=>p.start==='2026-09-01'));
+            await client.query("UPDATE commission_settlements SET admin_confirmed_at=NULL,staff_confirmed_at='2026-11-16',total_commission=9 WHERE user_id=7 AND month=10");
+            const correction = received => post('/1/repayments',{
+                date:'2026-11-16',amount:'3.00',method:'Commission',commissionStart:'2026-10-15',received
+            });
+            const periods = await request(app).get(url+'/1/commission?date=2026-11-16').set('Authorization',auth('Admin')).expect(200);
+            assert.ok(periods.body.earlier.some(p=>p.start==='2026-10-15' && p.staffConfirmed));
+            await correction(undefined).expect(400);
+            await correction('8.00').expect(400);
+            await correction('6.00').expect(201);
+            await correction('6.00').expect(400);
+            await correction('3.00').expect(400);
+            const settlement = (await client.query('SELECT total_commission,staff_confirmed_at::date::text AS recorded FROM commission_settlements WHERE user_id=7 AND month=10')).rows[0];
+            assert.equal(Number(settlement.total_commission),6);
+            assert.equal(settlement.recorded,'2026-11-16');
+            const corrected = await request(app).get(url).set('Authorization',auth('Admin')).expect(200);
+            assert.equal(corrected.body.loans[0].balance,'14.00');
+            assert.equal(corrected.body.payments[0].commission_received,'6.00');
+            assert.equal((await preview()).body.remaining,'6.00');
         } finally { pool.query = originalQuery; pool.connect = originalConnect; }
         // Reversing a repayment removes its slice and reduces the lifetime total.
         await client.query(`DELETE FROM credit_payment_allocations WHERE payment_id=2;

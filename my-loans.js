@@ -38,8 +38,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function paymentMessage(payment) {
+        if (payment.received != null) {
+            return 'On ' + payment.date + ', ' + formatCurrency(payment.amount) +
+                ' was withheld for your loan before you received ' + formatCurrency(payment.received) +
+                '. This records the earlier deduction. No additional payment was taken.';
+        }
         return formatCurrency(payment.amount) + (payment.method === 'Commission'
-            ? ' was deducted from your commission'
+            ? ' was deducted from your commission' + (payment.commission_on ? ' for the period ending ' + payment.commission_on : '')
             : ' was paid by ' + payment.method.toLowerCase()) + ' on ' + payment.date + '.';
     }
 

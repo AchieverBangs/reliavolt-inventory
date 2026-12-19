@@ -2,7 +2,7 @@ const router = require('express').Router();
 const pool = require('../db/pool');
 const { verifyToken, requireRole } = require('../middleware/auth');
 const { netCommission } = require('../services/commissionEarnings');
-const { periodOf, periodRange } = require('../services/commissionPeriod');
+const { periodOf, periodRange, periodExpr } = require('../services/commissionPeriod');
 
 router.use(verifyToken);
 
@@ -13,7 +13,7 @@ router.get('/mine', async (req, res, next) => {
             SELECT l.id,l.amount,l.issued_on::text,l.due_on::text,
                    l.amount - COALESCE(SUM(r.amount),0) AS balance,
                    COALESCE(json_agg(json_build_object(
-                       'id', r.id, 'amount', r.amount::text, 'date', r.paid_on::text, 'method', r.method
+                       'id', r.id, 'amount', r.amount::text, 'date', r.paid_on::text, 'method', r.method, 'commission_on', r.commission_on::text, 'received', r.commission_received::text
                    ) ORDER BY r.id DESC) FILTER (WHERE r.id IS NOT NULL), '[]') AS payments
             FROM worker_loans l LEFT JOIN worker_repayments r ON r.loan_id=l.id
             WHERE l.user_id=$1 GROUP BY l.id ORDER BY l.id DESC`, [req.user.id]);
@@ -33,7 +33,7 @@ router.get('/', async (req, res, next) => {
             LEFT JOIN worker_repayments r ON r.loan_id=l.id
             GROUP BY l.id,u.id ORDER BY l.id DESC`);
         const payments = await pool.query(`
-            SELECT r.loan_id,r.amount,r.paid_on::text,r.method,u.name AS recorder
+            SELECT r.loan_id,r.amount,r.paid_on::text,r.commission_on::text,r.commission_received,r.method,u.name AS recorder
             FROM worker_repayments r JOIN users u ON u.id=r.recorded_by ORDER BY r.id DESC`);
         res.json({ workers: workers.rows, loans: loans.rows, payments: payments.rows });
     } catch (err) { next(err); }
@@ -44,6 +44,47 @@ function validDate(value) {
     const date = new Date(value);
     return value >= '1000-01-01' && Number.isFinite(+date) && date.toISOString().startsWith(value);
 }
+
+// Always repeat this check inside the locked repayment transaction.
+async function commissionBalance(db, userId, date) {
+    const { year, month } = periodOf(new Date(date + 'T12:00:00'));
+    const { start, end } = periodRange(year, month);
+    const settled = await db.query(`SELECT staff_confirmed_at FROM commission_settlements
+        WHERE user_id=$1 AND year=$2 AND month=$3
+        AND (admin_confirmed_at IS NOT NULL OR staff_confirmed_at IS NOT NULL)`, [userId,year,month]);
+
+    const available = await db.query(`SELECT COALESCE(SUM(earned_commission),0) AS remaining
+        FROM ${netCommission} earnings WHERE commission_user_id=$1
+        AND commission_date >= $2::date AND commission_date < $3::date`, [userId,start,end]);
+    const remaining = available.rows[0].remaining;
+    return { start, end, confirmed: !!settled.rowCount, staffConfirmed: !!settled.rows[0]?.staff_confirmed_at, remaining };
+}
+
+router.get('/:id/commission', async (req, res, next) => {
+    const { date } = req.query;
+    if (!validDate(date) || !/^[1-9]\d{0,9}$/.test(req.params.id) || Number(req.params.id) > 2147483647)
+        return res.status(400).json({ error: 'Choose a valid loan and payment date.' });
+    try {
+        const { rows: [loan] } = await pool.query('SELECT user_id FROM worker_loans WHERE id=$1', [req.params.id]);
+        if (!loan) return res.status(404).json({ error: 'Loan not found.' });
+        const current = await commissionBalance(pool, loan.user_id, date);
+        const { rows } = await pool.query(`
+            WITH totals AS (
+                SELECT EXTRACT(YEAR FROM ${periodExpr('commission_date')})::int AS year,
+                       EXTRACT(MONTH FROM ${periodExpr('commission_date')})::int AS month,
+                       SUM(earned_commission) AS remaining
+                FROM ${netCommission} earnings
+                WHERE commission_user_id=$1 AND commission_date < $2::date
+                GROUP BY 1,2 HAVING SUM(earned_commission)>0
+            )
+            SELECT t.*, cs.staff_confirmed_at IS NOT NULL AS "staffConfirmed" FROM totals t LEFT JOIN commission_settlements cs
+                ON cs.user_id=$1 AND cs.year=t.year AND cs.month=t.month
+            WHERE cs.admin_confirmed_at IS NULL OR cs.staff_confirmed_at IS NOT NULL
+            ORDER BY t.year DESC,t.month DESC`, [loan.user_id,current.start]);
+        const earlier = rows.map(row => ({ ...periodRange(row.year,row.month), remaining:row.remaining, confirmed:row.staffConfirmed, staffConfirmed:row.staffConfirmed }));
+        res.set('Cache-Control','no-store').json({ ...current, earlier });
+    } catch (err) { next(err); }
+});
 
 function reject(message) {
     throw Object.assign(new Error(message), { status: 400 });
@@ -77,21 +118,37 @@ async function record(req, res, next) {
             const balance = await db.query(`SELECT 1 FROM worker_loans WHERE id=$1 AND amount >=
                 $2::numeric + (SELECT COALESCE(SUM(amount),0) FROM worker_repayments WHERE loan_id=$1)`, [loanId,amount]);
             if (!balance.rowCount) reject('Payment exceeds the remaining loan balance.');
+            let commissionOn = null;
+            let received = null;
             if (method === 'Commission') {
-                const { year, month } = periodOf(new Date(date + 'T12:00:00'));
-                const { start, end } = periodRange(year, month);
-                const settled = await db.query(`SELECT 1 FROM commission_settlements
-                    WHERE user_id=$1 AND year=$2 AND month=$3
-                    AND (admin_confirmed_at IS NOT NULL OR staff_confirmed_at IS NOT NULL)`, [loan.user_id,year,month]);
-                if (settled.rowCount) reject('Commission for this period has already been confirmed.');
-                const available = await db.query(`SELECT COALESCE(SUM(earned_commission),0) AS remaining
-                    FROM ${netCommission} earnings WHERE commission_user_id=$1
-                    AND commission_date >= $2::date AND commission_date < $3::date`, [loan.user_id,start,end]);
-                const remaining = available.rows[0].remaining;
+                const selected = req.body.commissionStart;
+                if (selected && (!validDate(selected) || selected > date)) reject('Invalid commission period.');
+                const { confirmed, staffConfirmed, remaining, start, end } = await commissionBalance(db, loan.user_id, selected || date);
+                if (selected && selected !== start) reject('Choose a valid commission period.');
+                if (end <= date) commissionOn = new Date(Date.parse(end) - 86400000).toISOString().slice(0,10);
+                if (confirmed) {
+                    received = req.body.received;
+                    if (!staffConfirmed || !selected || typeof received !== 'string' ||
+                        !/^\d{1,12}(\.\d{1,2})?$/.test(received))
+                        reject('This period is confirmed. Only a previously withheld deduction can be recorded with the actual amount received.');
+                    const { year, month } = periodOf(new Date(start + 'T12:00:00'));
+                    // Keep both confirmation timestamps. Reconcile only an exact, unreconciled snapshot.
+                    const corrected = await db.query(`UPDATE commission_settlements
+                        SET total_commission=$4::numeric
+                        WHERE user_id=$1 AND year=$2 AND month=$3 AND staff_confirmed_at IS NOT NULL
+                          AND total_commission=$5::numeric AND total_commission=$4::numeric+$6::numeric
+                          AND NOT EXISTS (
+                              SELECT 1 FROM worker_repayments r JOIN worker_loans l ON l.id=r.loan_id
+                              WHERE l.user_id=$1 AND r.commission_received IS NOT NULL
+                                AND COALESCE(r.commission_on,r.paid_on) >= $7::date
+                                AND COALESCE(r.commission_on,r.paid_on) < $8::date
+                          )`, [loan.user_id,year,month,received,remaining,amount,start,end]);
+                    if (!corrected.rowCount) reject('Check repayment history. The amount received plus the deduction must match the confirmed commission, and the period can only be corrected once.');
+                } else if (req.body.received != null) reject('Commission status changed. Refresh before saving.');
                 if (Number(remaining) < Number(amount)) reject('Available commission for this period is ' + remaining + '.');
             }
-            await db.query(`INSERT INTO worker_repayments(loan_id,amount,paid_on,method,recorded_by)
-                VALUES ($1,$2,$3,$4,$5)`, [loanId,amount,date,method,req.user.id]);
+            await db.query(`INSERT INTO worker_repayments(loan_id,amount,paid_on,method,recorded_by,commission_on,commission_received)
+                VALUES ($1,$2,$3,$4,$5,$6,$7)`, [loanId,amount,date,method,req.user.id,commissionOn,received]);
         }
         await db.query('COMMIT');
         res.status(201).json({ saved: true });

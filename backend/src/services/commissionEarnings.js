@@ -29,7 +29,7 @@ const commissionEarnings = `(
 const netCommission = `(
     SELECT * FROM ${commissionEarnings} gross
     UNION ALL
-    SELECT NULL, l.user_id, r.paid_on, -r.amount
+    SELECT NULL, l.user_id, COALESCE(r.commission_on,r.paid_on), -r.amount
     FROM worker_repayments r JOIN worker_loans l ON l.id = r.loan_id
     WHERE r.method = 'Commission'
 )`;
