@@ -24,9 +24,17 @@ document.addEventListener('DOMContentLoaded', () => {
         el('commissionReceived').value = '';
         el('alreadyWithheld').checked = false;
     }
+    // Native validation can stop submit before the save handler runs.
+    repay.addEventListener('invalid', event => {
+        const field = event.target;
+        const name = field.labels?.[0]?.textContent.trim() || 'Repayment';
+        feedback.textContent = name + ' ? ' + field.validationMessage;
+    }, true);
     let preview = 0;
+    let previewReady = false;
     async function updateCommission() {
         const version = ++preview;
+        previewReady = false;
         receiptMode(false);
         el('periodField').hidden = true;
         periodSelect.replaceChildren(new Option('Payment date period',''));
@@ -51,9 +59,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 feedback.textContent = '';
                 const current = choices.find(p => p.start === periodSelect.value) || result;
                 receiptMode(current.staffConfirmed);
+                previewReady = true;
                 if (current.staffConfirmed) {
                     hint.textContent = 'Receipt confirmed for ' + periodLabel(current) + '. Recorded commission is ' +
-                        formatCurrency(current.remaining) + '. Enter only the amount already withheld in Amount above. This records the past deduction without charging a later payout.';
+                        formatCurrency(current.snapshot ?? current.remaining) +
+                        '. Enter the withheld amount as the loan repayment and the balance the worker received below.';
                     return;
                 }
                 hint.textContent = current.confirmed
@@ -62,7 +72,7 @@ document.addEventListener('DOMContentLoaded', () => {
             };
             periodSelect.onchange();
         } catch {
-            if (version === preview) hint.textContent = 'Unable to preview commission. It will be checked when you save.';
+            if (version === preview) hint.textContent = 'Unable to load commission. Reselect Commission to retry.';
         }
     }
     el('method').onchange = el('paid').onchange = updateCommission;
@@ -123,6 +133,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const payload = payment
             ? { amount: el('payment').value, date: el('paid').value, method: el('method').value }
             : { amount: el('principal').value, date: el('issued').value, due: el('due').value, userId: Number(el('worker').value) };
+        if (payment && payload.method === 'Commission' && !previewReady) {
+            feedback.textContent = hint.textContent;
+            return;
+        }
         if (payment && payload.method === 'Commission' && periodSelect.value) {
             payload.commissionStart = periodSelect.value;
             if (!el('receiptField').hidden) {

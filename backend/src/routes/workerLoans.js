@@ -49,7 +49,7 @@ function validDate(value) {
 async function commissionBalance(db, userId, date) {
     const { year, month } = periodOf(new Date(date + 'T12:00:00'));
     const { start, end } = periodRange(year, month);
-    const settled = await db.query(`SELECT staff_confirmed_at FROM commission_settlements
+    const settled = await db.query(`SELECT staff_confirmed_at, total_commission FROM commission_settlements
         WHERE user_id=$1 AND year=$2 AND month=$3
         AND (admin_confirmed_at IS NOT NULL OR staff_confirmed_at IS NOT NULL)`, [userId,year,month]);
 
@@ -57,7 +57,7 @@ async function commissionBalance(db, userId, date) {
         FROM ${netCommission} earnings WHERE commission_user_id=$1
         AND commission_date >= $2::date AND commission_date < $3::date`, [userId,start,end]);
     const remaining = available.rows[0].remaining;
-    return { start, end, confirmed: !!settled.rowCount, staffConfirmed: !!settled.rows[0]?.staff_confirmed_at, remaining };
+    return { start, end, confirmed: !!settled.rowCount, staffConfirmed: !!settled.rows[0]?.staff_confirmed_at, snapshot: settled.rows[0]?.total_commission, remaining };
 }
 
 router.get('/:id/commission', async (req, res, next) => {
@@ -77,11 +77,11 @@ router.get('/:id/commission', async (req, res, next) => {
                 WHERE commission_user_id=$1 AND commission_date < $2::date
                 GROUP BY 1,2 HAVING SUM(earned_commission)>0
             )
-            SELECT t.*, cs.staff_confirmed_at IS NOT NULL AS "staffConfirmed" FROM totals t LEFT JOIN commission_settlements cs
+            SELECT t.*, cs.total_commission AS snapshot, cs.staff_confirmed_at IS NOT NULL AS "staffConfirmed" FROM totals t LEFT JOIN commission_settlements cs
                 ON cs.user_id=$1 AND cs.year=t.year AND cs.month=t.month
             WHERE cs.admin_confirmed_at IS NULL OR cs.staff_confirmed_at IS NOT NULL
             ORDER BY t.year DESC,t.month DESC`, [loan.user_id,current.start]);
-        const earlier = rows.map(row => ({ ...periodRange(row.year,row.month), remaining:row.remaining, confirmed:row.staffConfirmed, staffConfirmed:row.staffConfirmed }));
+        const earlier = rows.map(row => ({ ...periodRange(row.year,row.month), remaining:row.remaining, snapshot:row.snapshot, confirmed:row.staffConfirmed, staffConfirmed:row.staffConfirmed }));
         res.set('Cache-Control','no-store').json({ ...current, earlier });
     } catch (err) { next(err); }
 });
@@ -123,7 +123,7 @@ async function record(req, res, next) {
             if (method === 'Commission') {
                 const selected = req.body.commissionStart;
                 if (selected && (!validDate(selected) || selected > date)) reject('Invalid commission period.');
-                const { confirmed, staffConfirmed, remaining, start, end } = await commissionBalance(db, loan.user_id, selected || date);
+                const { confirmed, staffConfirmed, snapshot, remaining, start, end } = await commissionBalance(db, loan.user_id, selected || date);
                 if (selected && selected !== start) reject('Choose a valid commission period.');
                 if (end <= date) commissionOn = new Date(Date.parse(end) - 86400000).toISOString().slice(0,10);
                 if (confirmed) {
@@ -132,7 +132,14 @@ async function record(req, res, next) {
                         !/^\d{1,12}(\.\d{1,2})?$/.test(received))
                         reject('This period is confirmed. Only a previously withheld deduction can be recorded with the actual amount received.');
                     const { year, month } = periodOf(new Date(start + 'T12:00:00'));
-                    // Keep both confirmation timestamps. Reconcile only an exact, unreconciled snapshot.
+                    // Later sale edits can change live earnings. The historical payment must
+                    // reconcile against the receipt while the live balance still covers the deduction.
+                    const cents = value => Math.round(Number(value) * 100);
+                    const expected = cents(snapshot) - cents(amount);
+                    if (expected < 0) reject('The deduction exceeds the confirmed commission of ' + snapshot + '.');
+                    if (expected !== cents(received))
+                        reject('The confirmed commission was ' + snapshot + '. This deduction leaves ' +
+                            (expected / 100).toFixed(2) + '. Verify the actual payment and deduction before saving.');
                     const corrected = await db.query(`UPDATE commission_settlements
                         SET total_commission=$4::numeric
                         WHERE user_id=$1 AND year=$2 AND month=$3 AND staff_confirmed_at IS NOT NULL
@@ -142,8 +149,8 @@ async function record(req, res, next) {
                               WHERE l.user_id=$1 AND r.commission_received IS NOT NULL
                                 AND COALESCE(r.commission_on,r.paid_on) >= $7::date
                                 AND COALESCE(r.commission_on,r.paid_on) < $8::date
-                          )`, [loan.user_id,year,month,received,remaining,amount,start,end]);
-                    if (!corrected.rowCount) reject('Check repayment history. The amount received plus the deduction must match the confirmed commission, and the period can only be corrected once.');
+                          )`, [loan.user_id,year,month,received,snapshot,amount,start,end]);
+                    if (!corrected.rowCount) reject('This period was already corrected or the confirmation changed. Refresh and check repayment history before retrying.');
                 } else if (req.body.received != null) reject('Commission status changed. Refresh before saving.');
                 if (Number(remaining) < Number(amount)) reject('Available commission for this period is ' + remaining + '.');
             }

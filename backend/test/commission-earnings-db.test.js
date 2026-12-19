@@ -129,11 +129,13 @@ test('repayments earn commission in their own periods, retroactively and without
             assert.equal(updated.loans[0].balance,'17.00');
             assert.ok(!(await preview()).body.earlier.some(p=>p.start==='2026-09-01'));
             await client.query("UPDATE commission_settlements SET admin_confirmed_at=NULL,staff_confirmed_at='2026-11-16',total_commission=9 WHERE user_id=7 AND month=10");
+            // A later backdated sale changes live earnings without changing the receipt.
+            await client.query("INSERT INTO sales VALUES (4,7,'2026-10-23',100,0,0,2)");
             const correction = received => post('/1/repayments',{
                 date:'2026-11-16',amount:'3.00',method:'Commission',commissionStart:'2026-10-15',received
             });
             const periods = await request(app).get(url+'/1/commission?date=2026-11-16').set('Authorization',auth('Admin')).expect(200);
-            assert.ok(periods.body.earlier.some(p=>p.start==='2026-10-15' && p.staffConfirmed));
+            assert.ok(periods.body.earlier.some(p=>p.start==='2026-10-15' && p.staffConfirmed && Number(p.snapshot)===9 && Number(p.remaining)===11));
             await correction(undefined).expect(400);
             await correction('8.00').expect(400);
             await correction('6.00').expect(201);
@@ -145,7 +147,7 @@ test('repayments earn commission in their own periods, retroactively and without
             const corrected = await request(app).get(url).set('Authorization',auth('Admin')).expect(200);
             assert.equal(corrected.body.loans[0].balance,'14.00');
             assert.equal(corrected.body.payments[0].commission_received,'6.00');
-            assert.equal((await preview()).body.remaining,'6.00');
+            assert.equal((await preview()).body.remaining,'8.00');
         } finally { pool.query = originalQuery; pool.connect = originalConnect; }
         // Reversing a repayment removes its slice and reduces the lifetime total.
         await client.query(`DELETE FROM credit_payment_allocations WHERE payment_id=2;

@@ -10,7 +10,7 @@ test('commission preview and repayment retry preserve entered details', async ()
     assert.equal(source,read('Reliavolt-Inventory-Frontend/js/worker-loans.js'));
     const nodes = {};
     const el = id => nodes[id] ||= {
-        value:'', textContent:'', focus(){}, querySelector:()=>el(id+'Button'),
+        value:'', textContent:'', addEventListener(){}, focus(){}, querySelector:()=>el(id+'Button'),
         replaceChildren(){ this.value=''; },
         insertRow:()=>({insertCell:()=>({})})
     };
@@ -19,7 +19,7 @@ test('commission preview and repayment retry preserve entered details', async ()
     let saves = 0;
     const api = {
         get:async url => url === '/api/worker-loans' ? data :
-            {start:'2026-10-15',end:'2026-11-15',remaining:'9.00',earlier:[{start:'2026-09-01',end:'2026-10-15',remaining:'5.00',confirmed:true,staffConfirmed:true}]},
+            {start:'2026-10-15',end:'2026-11-15',remaining:'9.00',earlier:[{start:'2026-09-01',end:'2026-10-15',remaining:'7.00',snapshot:'5.00',confirmed:true,staffConfirmed:true}]},
         post:async (url,body) => {
             assert.equal(url,'/api/worker-loans/1/repayments');
             assert.equal(body.method,'Commission');
