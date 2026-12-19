@@ -38,6 +38,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function paymentMessage(payment) {
+        if (payment.method === 'Already Deducted from Commission') {
+            return 'We recorded ' + formatCurrency(payment.amount) + ' previously withheld from your commission on ' +
+                payment.date + '. No additional deduction was made.';
+        }
         if (payment.received != null) {
             return 'On ' + payment.date + ', ' + formatCurrency(payment.amount) +
                 ' was withheld for your loan before you received ' + formatCurrency(payment.received) +

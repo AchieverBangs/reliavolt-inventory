@@ -115,7 +115,7 @@
 <h2>Record repayment</h2>
 <div class="form-group"><label for="loan">Outstanding loan</label><select class="form-control" required id="loan"></select></div>
 <div class="form-row"><div class="form-group"><label for="payment">Loan repayment amount</label><input class="form-control" id="payment" type="number" required min="0.01" step="0.01" max="999999999999.99"></div><div class="form-group"><label for="paid">Payment date</label><input class="form-control" id="paid" type="date" required></div></div>
-<div class="form-group"><label for="method">Payment method</label><select class="form-control" required id="method"><option value="">Choose payment method</option><option>Commission</option><option>Cash</option><option>Mobile money</option><option>Bank transfer</option></select></div>
+<div class="form-group"><label for="method">Payment method</label><select class="form-control" required id="method"><option value="">Choose payment method</option><option>Already Deducted from Commission</option><option value="Commission">Commission Deduction</option><option>Cash</option><option>Mobile money</option><option>Bank transfer</option></select></div>
 <div id="periodField" hidden><div class="form-group"><label for="commissionPeriod">Commission period</label>
 <select class="form-control" id="commissionPeriod"></select></div></div>
 <p id="commissionHint" hidden role="status">Deducts from the worker&rsquo;s commission for the period containing the payment date.</p>
@@ -126,18 +126,24 @@
     </div>
     <label><input id="alreadyWithheld" type="checkbox" required disabled> This loan amount was already withheld before the worker received the balance.</label>
 </div>
+<div id="manualField" hidden>
+    <p id="manualPreview" role="status" style="padding:12px;background:#edf5ff;color:#194388;border-radius:8px"></p>
+    <label><input type="checkbox" id="manualConfirmed" disabled required> I confirm this amount was already withheld and has not been recorded against this loan.</label>
+</div>
+<div class="form-group" style="margin-top:1rem"><label for="remarks">Remarks (optional)</label>
+<input id="remarks" class="form-control" maxlength="500" placeholder="e.g. November commission payout"></div>
 <p id="repaymentStatus" role="alert" tabindex="-1"></p>
 <button type="submit" class="btn btn-primary" disabled>Save repayment</button>
 </form>
 </div>
 <section class="card"><h2>Loans</h2><div class="table-responsive"><table class="data-table"><thead><tr><th>Loan</th><th>Worker</th><th>Issued</th><th>Due</th><th>Borrowed</th><th>Repaid</th><th>Balance</th></tr></thead><tbody id="loanRows"></tbody></table></div></section>
-<section class="card"><h2>Repayment history</h2><div class="table-responsive"><table class="data-table"><thead><tr><th>Date</th><th>Worker</th><th>Loan</th><th>Method</th><th>Amount</th><th>Recorded by</th></tr></thead><tbody id="paymentRows"></tbody></table></div></section>
+<section class="card"><h2>Repayment history</h2><div class="table-responsive"><table class="data-table"><thead><tr><th>Date</th><th>Worker</th><th>Loan</th><th>Method</th><th>Amount</th><th>Recorded by</th><th>Remarks</th></tr></thead><tbody id="paymentRows"></tbody></table></div></section>
 </main>
     </div>
 </div>
 
 <script src="api.js"></script>
 <script src="app.js"></script>
-<script src="worker-loans.js?v=20261219-2"></script>
+<script src="worker-loans.js?v=manual-1"></script>
 </body>
 </html>

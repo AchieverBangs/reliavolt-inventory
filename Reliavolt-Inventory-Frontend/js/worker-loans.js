@@ -30,9 +30,25 @@ document.addEventListener('DOMContentLoaded', () => {
         const name = field.labels?.[0]?.textContent.trim() || 'Repayment';
         feedback.textContent = name + ' ? ' + field.validationMessage;
     }, true);
+    const manualMethod = 'Already Deducted from Commission';
+    function updateManual() {
+        const manual = el('method').value === manualMethod;
+        el('manualField').hidden = el('manualConfirmed').disabled = !manual;
+        el('manualConfirmed').checked = false;
+        if (!manual) return;
+        const loan = loans.get(Number(el('loan').value));
+        const amount = Number(el('payment').value);
+        let text = 'Only the loan balance changes. No additional commission will be deducted.';
+        if (loan && amount > 0 && amount <= Number(loan.balance)) {
+            text += ' Remaining loan balance after saving ' + formatCurrency(loan.balance - amount) + '.';
+        }
+        el('manualPreview').textContent = text;
+    }
+    el('payment').oninput = updateManual;
     let preview = 0;
     let previewReady = false;
     async function updateCommission() {
+        updateManual();
         const version = ++preview;
         previewReady = false;
         receiptMode(false);
@@ -109,7 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
         table('loanRows',data.loans.map(l => ['#'+l.id,workerName(l),l.issued_on,l.due_on || '-',
             formatCurrency(l.amount),formatCurrency(l.amount-l.balance),Number(l.balance) ? formatCurrency(l.balance) : 'Paid']),7);
         table('paymentRows',data.payments.map(p => [p.paid_on,workerName(loans.get(p.loan_id)),
-            '#'+p.loan_id,(p.commission_on ? 'Commission ending ' + p.commission_on : p.method) + (p.commission_received != null ? ' (already withheld, worker received ' + formatCurrency(p.commission_received) + ')' : ''),formatCurrency(p.amount),p.recorder]),6);
+            '#'+p.loan_id,(p.commission_on ? 'Commission ending ' + p.commission_on : p.method) + (p.commission_received != null ? ' (already withheld, worker received ' + formatCurrency(p.commission_received) + ')' : ''),formatCurrency(p.amount),p.recorder,p.remarks || '-']),7);
         issue.querySelector('button').disabled = !data.workers.length;
         repay.querySelector('button').disabled = !open.length;
     }
@@ -133,6 +149,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const payload = payment
             ? { amount: el('payment').value, date: el('paid').value, method: el('method').value }
             : { amount: el('principal').value, date: el('issued').value, due: el('due').value, userId: Number(el('worker').value) };
+        if (payment) payload.remarks = el('remarks').value.trim();
+        if (payment && payload.method === manualMethod) {
+            if (!el('manualConfirmed').checked) {
+                feedback.textContent = 'Please confirm the previous withholding.';
+                return;
+            }
+            payload.withheld = true;
+        }
         if (payment && payload.method === 'Commission' && !previewReady) {
             feedback.textContent = hint.textContent;
             return;
@@ -157,9 +181,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const result = await api.post(path,payload);
             if (!result?.saved) throw new Error('Save not confirmed. Check the history before trying again.');
             el(payment ? 'payment' : 'principal').value = '';
-            if (!payment) el('due').value = '';
+            if (payment) el('remarks').value = '';
+            else el('due').value = '';
             const confirmation = payment
-                ? formatCurrency(payload.amount) + (payload.received != null ? ' recorded as already withheld' : payload.method === 'Commission' ? ' deducted from commission' : ' paid by ' + payload.method) + ' for loan #' + el('loan').value + '.'
+                ? formatCurrency(payload.amount) + (payload.received != null || payload.method === manualMethod ? ' recorded as already withheld' : payload.method === 'Commission' ? ' deducted from commission' : ' paid by ' + payload.method) + ' for loan #' + el('loan').value + '.'
                 : 'Loan recorded.';
             await refresh(confirmation);
             if (payment) feedback.textContent = confirmation;

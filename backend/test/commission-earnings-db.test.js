@@ -48,7 +48,12 @@ test('repayments earn commission in their own periods, retroactively and without
         await client.query("ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'Active', ADD COLUMN can_write BOOLEAN DEFAULT true");
         const ddl = require('fs').readFileSync(path.join(__dirname,'../schema.sql'),'utf8')
             .split('-- Worker loans')[1].split('CREATE INDEX')[0];
-        await client.query(ddl.replaceAll('CREATE TABLE IF NOT EXISTS','CREATE TEMP TABLE'));
+        const tempDDL = ddl.replaceAll('CREATE TABLE IF NOT EXISTS','CREATE TEMP TABLE IF NOT EXISTS');
+        // Upgrade the previous method constraint, then repeat the startup migration.
+        await client.query(tempDDL.split('ALTER TABLE worker_repayments ADD COLUMN IF NOT EXISTS remarks')[0]
+            .replace('method TEXT NOT NULL,', "method TEXT NOT NULL CHECK (method IN ('Commission','Cash','Mobile money','Bank transfer')),"));
+        await client.query(tempDDL);
+        await client.query(tempDDL);
         const originalQuery = pool.query;
         const originalConnect = pool.connect;
         pool.connect = async () => ({
@@ -148,6 +153,22 @@ test('repayments earn commission in their own periods, retroactively and without
             assert.equal(corrected.body.loans[0].balance,'14.00');
             assert.equal(corrected.body.payments[0].commission_received,'6.00');
             assert.equal((await preview()).body.remaining,'8.00');
+            const manual = {date:'2026-11-17',amount:'4.00',method:'Already Deducted from Commission',remarks:'November payout'};
+            const path = '/1/repayments';
+            await post(path,manual).expect(400);
+            manual.withheld = true;
+            await request(app).post(url+path).set('Authorization',auth('Cashier')).send(manual).expect(403);
+            await post(path,{...manual,amount:'15.00'}).expect(400);
+            await post(path,{...manual,date:'2026-11-16',amount:'3.00'}).expect(400);
+            await post(path,manual).expect(201);
+            await post(path,manual).expect(400);
+            const history = (await request(app).get(url).set('Authorization',auth('Admin')).expect(200)).body;
+            assert.equal(history.loans[0].balance,'10.00');
+            assert.equal(history.payments[0].remarks,'November payout');
+            assert.equal(history.payments[0].method,manual.method);
+            assert.equal((await preview()).body.remaining,'8.00');
+            assert.equal((await request(app).get(url+'/1/commission?date=2026-11-17').set('Authorization',auth('Admin'))).body.remaining,'0');
+            assert.deepEqual((await client.query('SELECT total_commission,staff_confirmed_at::date::text AS recorded FROM commission_settlements WHERE user_id=7 AND month=10')).rows[0],settlement);
         } finally { pool.query = originalQuery; pool.connect = originalConnect; }
         // Reversing a repayment removes its slice and reduces the lifetime total.
         await client.query(`DELETE FROM credit_payment_allocations WHERE payment_id=2;

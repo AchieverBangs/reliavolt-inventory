@@ -49,4 +49,7 @@ test('personal dashboard shows changed payments, dismisses reminders and allows 
     assert.ok(!manual.events.visible);
     await manual.events.click();
     assert.ok(manual.events.visible);
+    loan.payments.unshift({id:3,amount:'4',date:'2026-11-17',method:'Already Deducted from Commission'});
+    const past = await visit();
+    assert.match(past.lines.join(' '),/4 previously withheld.*No additional deduction/);
 });

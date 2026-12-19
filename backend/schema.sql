@@ -714,7 +714,7 @@ CREATE TABLE IF NOT EXISTS worker_repayments (
     loan_id INTEGER NOT NULL REFERENCES worker_loans(id),
     amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
     paid_on DATE NOT NULL,
-    method TEXT NOT NULL CHECK (method IN ('Commission','Cash','Mobile money','Bank transfer')),
+    method TEXT NOT NULL,
     recorded_by INTEGER NOT NULL REFERENCES users(id),
     created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
@@ -724,4 +724,8 @@ ALTER TABLE worker_repayments ADD COLUMN IF NOT EXISTS commission_on DATE
 -- Actual take-home amount for a deduction reported after receipt confirmation.
 ALTER TABLE worker_repayments ADD COLUMN IF NOT EXISTS commission_received NUMERIC(14,2)
     CHECK (commission_received IS NULL OR (method = 'Commission' AND commission_received >= 0));
+ALTER TABLE worker_repayments ADD COLUMN IF NOT EXISTS remarks VARCHAR(500);
+ALTER TABLE worker_repayments DROP CONSTRAINT IF EXISTS worker_repayments_method_check,
+    ADD CONSTRAINT worker_repayments_method_check CHECK
+    (method IN ('Commission','Cash','Mobile money','Bank transfer','Already Deducted from Commission'));
 CREATE INDEX IF NOT EXISTS worker_repayments_loan ON worker_repayments(loan_id);

@@ -33,7 +33,7 @@ router.get('/', async (req, res, next) => {
             LEFT JOIN worker_repayments r ON r.loan_id=l.id
             GROUP BY l.id,u.id ORDER BY l.id DESC`);
         const payments = await pool.query(`
-            SELECT r.loan_id,r.amount,r.paid_on::text,r.commission_on::text,r.commission_received,r.method,u.name AS recorder
+            SELECT r.loan_id,r.amount,r.paid_on::text,r.commission_on::text,r.commission_received,r.method,r.remarks,u.name AS recorder
             FROM worker_repayments r JOIN users u ON u.id=r.recorded_by ORDER BY r.id DESC`);
         res.json({ workers: workers.rows, loans: loans.rows, payments: payments.rows });
     } catch (err) { next(err); }
@@ -90,6 +90,8 @@ function reject(message) {
     throw Object.assign(new Error(message), { status: 400 });
 }
 
+const alreadyDeducted = 'Already Deducted from Commission';
+
 async function record(req, res, next) {
     const { amount, date, due, method, userId } = req.body;
     const loanId = req.params.id;
@@ -101,7 +103,13 @@ async function record(req, res, next) {
             Number(amount) <= 0) reject('Enter a positive amount with up to two decimal places.');
         if (!validDate(date) || date > new Date().toISOString().slice(0,10)) reject('Enter a valid date through today.');
         if (!loanId && due && (!validDate(due) || due < date)) reject('Check the planned repayment date.');
-        if (loanId && !['Commission','Cash','Mobile money','Bank transfer'].includes(method)) reject('Choose a payment method.');
+        if (loanId && !['Commission','Cash','Mobile money','Bank transfer',alreadyDeducted].includes(method)) reject('Choose a payment method.');
+
+        const remarks = req.body.remarks;
+        if (remarks != null && (typeof remarks !== 'string' || remarks.length > 500))
+            reject('Remarks must be at most 500 characters.');
+        if (loanId && method === alreadyDeducted && req.body.withheld !== true)
+            reject('Confirm that this deduction already happened and has not been recorded.');
 
         db = await pool.connect();
         await db.query('BEGIN');
@@ -118,6 +126,13 @@ async function record(req, res, next) {
             const balance = await db.query(`SELECT 1 FROM worker_loans WHERE id=$1 AND amount >=
                 $2::numeric + (SELECT COALESCE(SUM(amount),0) FROM worker_repayments WHERE loan_id=$1)`, [loanId,amount]);
             if (!balance.rowCount) reject('Payment exceeds the remaining loan balance.');
+            // The worker lock serializes duplicate checks, including after a lost response.
+            if (method === alreadyDeducted) {
+                const duplicate = await db.query(`SELECT 1 FROM worker_repayments
+                    WHERE loan_id=$1 AND paid_on=$2 AND amount=$3 AND method IN ('Commission',$4)`,
+                    [loanId,date,amount,alreadyDeducted]);
+                if (duplicate.rowCount) reject('A matching deduction already exists. Check repayment history.');
+            }
             let commissionOn = null;
             let received = null;
             if (method === 'Commission') {
@@ -154,8 +169,8 @@ async function record(req, res, next) {
                 } else if (req.body.received != null) reject('Commission status changed. Refresh before saving.');
                 if (Number(remaining) < Number(amount)) reject('Available commission for this period is ' + remaining + '.');
             }
-            await db.query(`INSERT INTO worker_repayments(loan_id,amount,paid_on,method,recorded_by,commission_on,commission_received)
-                VALUES ($1,$2,$3,$4,$5,$6,$7)`, [loanId,amount,date,method,req.user.id,commissionOn,received]);
+            await db.query(`INSERT INTO worker_repayments(loan_id,amount,paid_on,method,recorded_by,commission_on,commission_received,remarks)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [loanId,amount,date,method,req.user.id,commissionOn,received,remarks?.trim() || null]);
         }
         await db.query('COMMIT');
         res.status(201).json({ saved: true });
