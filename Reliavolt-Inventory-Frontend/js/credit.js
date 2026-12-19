@@ -59,7 +59,10 @@ async function reloadCreditCustomers() {
 }
 
 // ===== RECORD PAYMENT =====
+let savingPayment = false;
 function openPaymentModal(id) {
+    if (savingPayment) return;
+    setEl('paymentError', '');
     const customer = _creditCustomers.find(c => c.id === id);
     if (!customer || Number(customer.credit_balance) <= 0) return;
 
@@ -77,29 +80,42 @@ function openPaymentModal(id) {
     openModal('paymentModal');
 }
 
-async function savePayment() {
-    if (!_activePaymentCustomerId) return;
+async function savePayment(event) {
+    event?.preventDefault();
+    if (savingPayment) return;
     const customer = _creditCustomers.find(c => c.id === _activePaymentCustomerId);
-    if (!customer) return;
-
-    const amount = parseFloat(document.getElementById('paymentAmount').value);
+    const error = message => setEl('paymentError', message);
+    if (!customer) return error('Refresh the credit list and reopen the customer.');
+    const amount = Number(document.getElementById('paymentAmount').value);
     const paid_date = document.getElementById('paymentDate').value || undefined;
     const note = document.getElementById('paymentNote').value.trim() || undefined;
+    if (!Number.isFinite(amount) || amount <= 0 || Number(amount.toFixed(2)) !== amount)
+        return error('Enter a positive amount with up to two decimal places.');
+    if (amount > Number(customer.credit_balance))
+        return error('Payment exceeds the balance of ' + formatCurrency(customer.credit_balance) + '.');
+    if (paid_date && paid_date > todayStr()) return error('Payment date cannot be in the future.');
 
-    if (!amount || amount <= 0) { showToast('Enter a valid payment amount.', 'error'); return; }
-    if (amount > Number(customer.credit_balance)) {
-        showToast(`Payment exceeds the balance owed (${formatCurrency(customer.credit_balance)}).`, 'error');
-        return;
-    }
-
+    const button = document.getElementById('savePaymentBtn');
+    const label = button.textContent;
+    savingPayment = button.disabled = true;
+    button.textContent = 'Saving...';
+    error('');
     try {
-        await api.post(`/api/customers/${_activePaymentCustomerId}/credit-payments`, { amount, note, paid_date });
-        showToast(`Payment of ${formatCurrency(amount)} recorded for ${customer.name}.`, 'success');
-        closeModal('paymentModal');
-        reloadCreditCustomers();
+        const result = await api.post('/api/customers/' + customer.id + '/credit-payments', { amount, note, paid_date });
+        if (!result?.payment?.id || result.newBalance == null)
+            return error('Payment could not be confirmed. Check History before trying again.');
+        customer.credit_balance = result.newBalance;
     } catch (err) {
-        showToast(err.message, 'error');
+        return error(err.message + ' Check History before retrying.');
+    } finally {
+        savingPayment = button.disabled = false;
+        button.textContent = label;
     }
+    _activePaymentCustomerId = null;
+    closeModal('paymentModal');
+    showToast('Payment saved. Remaining balance ' + formatCurrency(customer.credit_balance), 'success');
+    renderCreditTable(document.getElementById('searchCreditCustomer')?.value.toLowerCase().trim() || '');
+    await reloadCreditCustomers();
 }
 
 // ===== HISTORY =====
@@ -341,13 +357,14 @@ function escHtml(str) {
 
 // ===== INIT =====
 document.addEventListener('DOMContentLoaded', async () => {
+    document.getElementById('paymentForm')?.addEventListener('submit', savePayment);
     await loadMyPermissions();
     await reloadCreditCustomers();
 
     document.getElementById('searchCreditCustomer')?.addEventListener('input', (e) => {
         renderCreditTable(e.target.value.toLowerCase().trim());
     });
-    document.getElementById('savePaymentBtn')?.addEventListener('click', savePayment);
+
     document.getElementById('saveCreditItemBtn')?.addEventListener('click', saveCreditItem);
     document.getElementById('creditStatusFilter')?.addEventListener('change', () => {
         renderCreditTable(document.getElementById('searchCreditCustomer')?.value.toLowerCase().trim() || '');

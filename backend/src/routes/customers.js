@@ -242,8 +242,9 @@ router.post('/:id/credit-payments', verifyToken, requireRole('Admin', 'Manager',
     const amt = parseFloat(amount);
     if (!amt || amt <= 0) return res.status(400).json({ error: 'A positive payment amount is required' });
 
-    const client = await pool.connect();
+    let client;
     try {
+        client = await pool.connect();
         await client.query('BEGIN');
 
         const { rows: cRows } = await client.query('SELECT id, name, shop_id, credit_balance FROM customers WHERE id = $1 FOR UPDATE', [req.params.id]);
@@ -309,11 +310,11 @@ router.post('/:id/credit-payments', verifyToken, requireRole('Admin', 'Manager',
         logActivity(req, 'create', 'credit_payment', payment[0].id, `Recorded Le ${amt} credit payment from "${customer.name}"`);
         res.status(201).json({ payment: payment[0], newBalance });
     } catch (err) {
-        await client.query('ROLLBACK');
+        if (client) await client.query('ROLLBACK');
         console.error(err);
         res.status(500).json({ error: 'Internal server error' });
     } finally {
-        client.release();
+        client?.release();
     }
 });
 

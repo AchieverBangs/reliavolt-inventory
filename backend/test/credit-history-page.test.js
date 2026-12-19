@@ -40,7 +40,8 @@ test('root and deployed credit pages and scripts match with Dashboard first',()=
     assert.equal(source,fs.readFileSync(path.join(root,'Reliavolt-Inventory-Frontend/js/credit.js'),'utf8'));
     const html=fs.readFileSync(path.join(root,'credit.html'),'utf8');
     assert.equal(html,fs.readFileSync(path.join(root,'Reliavolt-Inventory-Frontend/credit.html'),'utf8'));
-    assert.match(html,/credit\.js\?v=20261102-returns/);
+    assert.match(html,/credit\.js\?v=20261219-payment/);
+    assert.match(html,/<form [^>]*id="paymentForm"[\s\S]*type="submit"[^>]*id="savePaymentBtn"/);
     const nav=html.slice(html.indexOf('<nav'),html.indexOf('</nav>'));
     assert.match(nav.match(/class="nav-label">([^<]+)/)[1],/^Dashboard$/);
 });
@@ -87,4 +88,40 @@ test('failed item save preserves inputs, blocks duplicate submission and allows 
     assert.equal(elements.editCreditPrice.value,'60.00');
     assert.equal(elements.saveCreditItemBtn.disabled,false);
     assert.equal(vm.runInContext('_editingCreditItemId',context),10);
+});
+
+test('record payment keeps failed entries and refreshes only after one confirmed save', async()=>{
+    const {context,elements}=page();
+    await context.reloadCreditCustomers();
+    for(const id of ['paymentAmount','paymentDate','paymentNote','savePaymentBtn','paymentError'])
+        elements[id]={value:'',textContent:'',disabled:false};
+    let closed=false,calls=0,finish;
+    context.todayStr=()=> '2026-10-01';
+    context.openModal=()=>{};
+    context.closeModal=()=>{closed=true;};
+    context.openPaymentModal(1);
+    elements.paymentAmount.value='12.50';
+    context.api.post=async()=>null;
+    await context.savePayment();
+    assert.match(elements.paymentError.textContent,/not be confirmed/);
+    assert.equal(closed,false);
+    context.api.post=async()=>{throw Error('Access denied');};
+    await context.savePayment();
+    assert.match(elements.paymentError.textContent,/Access denied/);
+    assert.equal(elements.paymentAmount.value,'12.50');
+    context.api.post=(url,body)=>{
+        assert.equal(url,'/api/customers/1/credit-payments');
+        assert.equal(body.amount,12.5);
+        calls++;
+        return new Promise(resolve=>{finish=resolve;});
+    };
+    context.api.get=async()=>[{id:1,name:'Open customer',credit_balance:'37.50'}];
+    const pending=context.savePayment();
+    await context.savePayment();
+    assert.equal(calls,1);
+    assert.ok(elements.savePaymentBtn.disabled);
+    finish({payment:{id:1},newBalance:37.5});
+    await pending;
+    assert.ok(closed);
+    assert.match(elements.creditTableBody.innerHTML,/37.5/);
 });

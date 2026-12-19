@@ -157,10 +157,10 @@
 
 <!-- Record Payment Modal -->
 <div class="modal-overlay" id="paymentModal">
-    <div class="modal">
+    <form class="modal" id="paymentForm">
         <div class="modal-header">
             <h2 class="modal-title">Record Payment</h2>
-            <button class="modal-close" aria-label="Close">&times;</button>
+            <button type="button" class="modal-close" aria-label="Close">&times;</button>
         </div>
         <div class="modal-body">
             <p style="font-size:0.9rem;color:var(--text-light);margin-bottom:1rem;">
@@ -169,7 +169,7 @@
             </p>
             <div class="form-group">
                 <label class="form-label" for="paymentAmount">Amount Paid *</label>
-                <input type="number" class="form-control" id="paymentAmount" min="0" placeholder="0">
+                <input type="number" class="form-control" id="paymentAmount" required min="0.01" step="0.01" placeholder="0">
             </div>
             <div class="form-group">
                 <label class="form-label" for="paymentDate">Date <span style="color:var(--text-light);font-weight:400;">(backdate if it happened earlier)</span></label>
@@ -180,11 +180,12 @@
                 <input type="text" class="form-control" id="paymentNote" placeholder="e.g. Paid in cash at shop">
             </div>
         </div>
+        <p id="paymentError" role="alert" style="color:#dc2626;padding:0 1.5rem"></p>
         <div class="modal-footer">
-            <button class="btn btn-secondary modal-close">Cancel</button>
-            <button class="btn btn-primary" id="savePaymentBtn">💾 Save Payment</button>
+            <button type="button" class="btn btn-secondary modal-close">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="savePaymentBtn">💾 Save Payment</button>
         </div>
-    </div>
+    </form>
 </div>
 
 <!-- Credit History Modal -->
@@ -266,6 +267,6 @@
 <script src="js/app.js"></script>
 <script src="js/ai-chat.js"></script>
 <script src="js/invoice.js"></script>
-<script src="js/credit.js?v=20261102-returns"></script>
+<script src="js/credit.js?v=20261219-payment"></script>
 </body>
 </html>
