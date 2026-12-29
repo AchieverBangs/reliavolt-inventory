@@ -6,8 +6,7 @@
 // staff identifiers, or passwords are included.
 const BRANCH_SQL = `
 WITH branches AS (
-  SELECT id, name FROM shops
-  UNION ALL SELECT NULL::integer, 'Unassigned'
+  SELECT id, name FROM shops WHERE id = ANY($3::integer[]) AND LOWER(status) = 'active'
 ), sale_totals AS (
   SELECT shop_id,
     COUNT(DISTINCT COALESCE('invoice:' || NULLIF(invoice_no, ''), 'receipt:' || receipt_no)) FILTER (WHERE sale_date >= $1::date AND qty > 0) AS invoices,
@@ -19,24 +18,24 @@ WITH branches AS (
     COALESCE(SUM(credit_amount) FILTER (WHERE sale_date >= $1::date), 0) AS new_credit,
     COALESCE(SUM(total) FILTER (WHERE sale_date < $1::date AND sale_date >= $1::date - 1), 0) AS previous_day_sales,
     COALESCE(SUM(total), 0) AS last_7_days_sales
-  FROM sales WHERE sale_date >= $1::date - 6 AND sale_date < $1::date + 1 GROUP BY shop_id
+  FROM sales WHERE shop_id = ANY($3::integer[]) AND sale_date >= $1::date - 6 AND sale_date < $1::date + 1 GROUP BY shop_id
 ), payments AS (
   SELECT shop_id, SUM(amount) AS debt_repayments FROM credit_payments
-  WHERE paid_at >= $1::date AND paid_at < $1::date + 1 GROUP BY shop_id
+  WHERE shop_id = ANY($3::integer[]) AND paid_at >= $1::date AND paid_at < $1::date + 1 GROUP BY shop_id
 ), debts AS (
   SELECT shop_id, SUM(credit_balance) AS outstanding_debt,
     COUNT(*) FILTER (WHERE credit_balance > 0) AS debtor_count
-  FROM customers GROUP BY shop_id
+  FROM customers WHERE shop_id = ANY($3::integer[]) GROUP BY shop_id
 ), expenses AS (
-  SELECT shop_id, SUM(amount) AS expenses FROM expenditures WHERE expense_date = $1::date GROUP BY shop_id
+  SELECT shop_id, SUM(amount) AS expenses FROM expenditures WHERE shop_id = ANY($3::integer[]) AND expense_date = $1::date GROUP BY shop_id
 ), banked AS (
-  SELECT shop_id, SUM(amount) AS deposits FROM deposits WHERE deposit_date = $1::date GROUP BY shop_id
+  SELECT shop_id, SUM(amount) AS deposits FROM deposits WHERE shop_id = ANY($3::integer[]) AND deposit_date = $1::date GROUP BY shop_id
 ), stock AS (
   SELECT shop_id, COUNT(*) AS sku_count, SUM(quantity) AS stock_units,
     SUM(quantity * cost_price) AS stock_cost_value,
     COUNT(*) FILTER (WHERE quantity <= 0) AS out_of_stock_skus,
     COUNT(*) FILTER (WHERE quantity > 0 AND quantity <= $2) AS low_stock_skus
-  FROM products GROUP BY shop_id
+  FROM products WHERE shop_id = ANY($3::integer[]) GROUP BY shop_id
 )
 SELECT b.name AS branch, COALESCE(s.invoices,0) AS invoices, COALESCE(s.units,0) AS units,
   COALESCE(s.sales,0) AS sales, COALESCE(s.gross_margin,0) AS gross_margin,
@@ -56,19 +55,16 @@ LEFT JOIN debts d ON b.id IS NOT DISTINCT FROM d.shop_id
 LEFT JOIN expenses e ON b.id IS NOT DISTINCT FROM e.shop_id
 LEFT JOIN banked k ON b.id IS NOT DISTINCT FROM k.shop_id
 LEFT JOIN stock t ON b.id IS NOT DISTINCT FROM t.shop_id
-WHERE b.id IS NOT NULL OR
-  (COALESCE(s.last_7_days_sales,0) <> 0 OR COALESCE(s.invoices,0) <> 0 OR COALESCE(p.debt_repayments,0) <> 0 OR COALESCE(d.outstanding_debt,0) <> 0
-   OR COALESCE(e.expenses,0) <> 0 OR COALESCE(k.deposits,0) <> 0 OR COALESCE(t.sku_count,0) <> 0)
 ORDER BY b.name`;
 
 const PRODUCT_SQL = `
 WITH sold AS (
   SELECT product_id, shop_id, SUM(qty) AS units_30d FROM sales
-  WHERE sale_date >= $1::date - 29 AND sale_date < $1::date + 1 GROUP BY product_id, shop_id
+  WHERE shop_id = ANY($3::integer[]) AND sale_date >= $1::date - 29 AND sale_date < $1::date + 1 GROUP BY product_id, shop_id
 ), stats AS (
-  SELECT COALESCE(sh.name,'Unassigned') AS branch, p.name AS product, p.quantity,
+  SELECT sh.name AS branch, p.name AS product, p.quantity,
     COALESCE(s.units_30d,0) AS units_30d, p.id, p.shop_id
-  FROM products p LEFT JOIN shops sh ON sh.id = p.shop_id
+  FROM products p JOIN shops sh ON sh.id = p.shop_id AND sh.id = ANY($3::integer[]) AND LOWER(sh.status) = 'active'
   LEFT JOIN sold s ON s.product_id = p.id AND s.shop_id IS NOT DISTINCT FROM p.shop_id
 ), candidates AS (
   SELECT 'low_stock' AS kind, *, ROW_NUMBER() OVER (PARTITION BY shop_id ORDER BY quantity, units_30d DESC, id) AS rank
@@ -87,14 +83,24 @@ function normalize(row) {
     [key, ['branch', 'kind', 'product'].includes(key) ? value : Number(value)]));
 }
 
-async function buildReport(pool, date, lowStock = 5) {
+function parseShopIds(value) {
+  // Explicitly authorize the two verified branch IDs. Never emit all shops or unassigned records.
+  const parts = String(value || '').split(',').map(id => id.trim());
+  if (parts.length !== 2 || parts.some(id => !/^[1-9]\d*$/.test(id))) return null;
+  const ids = parts.map(Number);
+  return ids.every(id => Number.isSafeInteger(id) && id <= 2147483647) && new Set(ids).size === 2 ? ids : null;
+}
+
+async function buildReport(pool, date, lowStock = 5, shopIds) {
+  if (!Array.isArray(shopIds) || !parseShopIds(shopIds.join(','))) throw new Error('Two approved branch IDs are required');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Invalid report date');
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await client.query("SET LOCAL statement_timeout = '15s'");
-    const branches = (await client.query(BRANCH_SQL, [date, lowStock])).rows.map(normalize);
-    const products = (await client.query(PRODUCT_SQL, [date, lowStock])).rows.map(normalize);
+    const branches = (await client.query(BRANCH_SQL, [date, lowStock, shopIds])).rows.map(normalize);
+    if (branches.length !== shopIds.length) throw new Error('An approved branch is missing or inactive');
+    const products = (await client.query(PRODUCT_SQL, [date, lowStock, shopIds])).rows.map(normalize);
     await client.query('COMMIT');
     return { date, low_stock_threshold: lowStock, branches, products };
   } catch (err) {
@@ -110,7 +116,7 @@ function escapeHtml(text) {
 function reportText(report) {
   return [
     'Reliavolt daily management snapshot: ' + report.date + ' (as of report generation, UTC).',
-    'Sales include cash and credit goods recorded on that date. Initial collections exclude the amount put on credit; add dated debt repayments for total recorded collections. Deposits are transfers, not new revenue. Gross margin is recorded sale profit before operating expenses/commissions; missing costs make it unreliable. Stock and outstanding debt are current snapshots. The prior-day and 7-day sales can include corrections. Products show net units recorded in the past 30 days.',
+    'Sales booked include cash and credit goods recorded on the transaction date, even if debt is unpaid. This can differ from the Sales page, which excludes unpaid credit lines. Initial collections (payments received at sale) exclude the amount put on credit; add dated debt repayments for total recorded collections, not necessarily physical cash. Deposits are transfers, not new receipts or revenue. Gross margin is recorded item profit before operating expenses and commissions; missing costs make it unreliable. Stock and outstanding debt are current snapshots, not historical balances. Outstanding debt does not establish that an account is overdue. Since entries can be backdated, daily and 7-day trends are provisional until records are reconciled. Products show net units recorded in the past 30 days, not shipment sell-through.',
     JSON.stringify(report, null, 2)
   ].join('\n\n');
 }
@@ -146,6 +152,11 @@ function startDailyManagementReport(pool, env = process.env, deps = {}) {
     console.warn('Reliavolt reporting disabled: incomplete mail settings');
     return null;
   }
+  const shopIds = parseShopIds(env.RELIAVOLT_REPORT_SHOP_IDS);
+  if (!shopIds) {
+    console.warn('Reliavolt reporting disabled: two approved branch IDs are required');
+    return null;
+  }
   const hour = Number(env.RELIAVOLT_REPORT_HOUR_UTC || 20);
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
     console.warn('Reliavolt reporting disabled: invalid report hour');
@@ -160,7 +171,7 @@ function startDailyManagementReport(pool, env = process.env, deps = {}) {
     if (running || latest === date || time.getUTCHours() < hour) return;
     running = true;
     try {
-      if (!pending || pending.date !== date) pending = await build(pool, date);
+      if (!pending || pending.date !== date) pending = await build(pool, date, 5, shopIds);
       await send(pending, { to, from, apiKey });
       latest = date; pending = null;
       console.info('Reliavolt management report accepted for ' + date);
@@ -176,4 +187,4 @@ function startDailyManagementReport(pool, env = process.env, deps = {}) {
   return timer;
 }
 
-module.exports = { buildReport, reportText, sendReport, startDailyManagementReport, BRANCH_SQL, PRODUCT_SQL };
+module.exports = { buildReport, reportText, sendReport, startDailyManagementReport, BRANCH_SQL, PRODUCT_SQL, parseShopIds };
