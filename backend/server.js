@@ -3,6 +3,7 @@ const fs   = require('fs');
 const path = require('path');
 const app  = require('./src/app');
 const pool = require('./src/db/pool');
+const { startDailyManagementReport } = require('./src/services/dailyManagementReport');
 
 const PORT = process.env.PORT || 4000;
 
@@ -19,6 +20,7 @@ async function start() {
         app.listen(PORT, () => {
             console.log(`🚀 Reliavolt API running on http://localhost:${PORT}`);
             console.log(`   Health: http://localhost:${PORT}/api/health`);
+            startDailyManagementReport(pool);
         });
     } catch (err) {
         console.error('❌ Startup error:', err.message);
@@ -27,3 +29,4 @@ async function start() {
 }
 
 start();
+
